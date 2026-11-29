@@ -84,6 +84,9 @@ namespace MitarashiDango.FacialExpressionController.Editor
                 nameOrPrefix = name,
                 saved = saved,
                 localOnly = localOnly,
+                // 初期値が 0 でも「初期値の指定あり」として Modular Avatar に扱わせる。未指定のままだと、
+                // 1.19.0 以降は Menu Item が使っていない値を Expression Parameters の初期値に書き込む。
+                hasExplicitDefaultValue = true,
             };
 
             switch (parameterType)
