@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using nadena.dev.modular_avatar.core;
@@ -247,6 +248,90 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
                 { "Body:Y", 0f },
             }));
             Assert.That(logs, Is.EqualTo(new[] { "[FacialExpressionController] Removed zero-value blend shape curves. Curves: 1, Clips: 1." }));
+        }
+
+#if FEC_VRCSDK_3_10_6_OR_NEWER
+        [Test]
+        public void Build_WithFaceTrackingWeights_FxStatesKeepBehaviours()
+        {
+            var avatarRoot = CreateAvatarWithFaceTrackingWeights();
+
+            var warnings = CaptureFacialExpressionControllerWarnings(() => ProcessAvatar(avatarRoot));
+
+            var mainLayer = GetFxController(avatarRoot).layers.Single(layer => layer.name == MainLayerName);
+            var states = CollectStates(mainLayer.stateMachine).ToList();
+            Assert.That(states.Select(DescribeFaceTrackingWeights), Has.None.Empty);
+            Assert.That(DescribeFaceTrackingWeights(states.Single(state => state.name == "Neutral")), Is.EqualTo("Mouth=1"));
+            Assert.That(DescribeFaceTrackingWeights(states.Single(state => state.name == "Selected Facial Expression (1)")), Is.EqualTo("Mouth=0"));
+            Assert.That(warnings, Is.EqualTo(new[]
+            {
+                "[FacialExpressionController] Face tracking is disabled in the avatar descriptor. The weights of the controlled blendshapes sets are set, but they have no effect while face tracking is disabled.",
+                "[FacialExpressionController] The following controlled blendshapes sets are not defined in the face tracking settings of the avatar descriptor. Their weights are set anyway: Mouth",
+            }));
+        }
+
+        private static string DescribeFaceTrackingWeights(AnimatorState state)
+        {
+            return string.Join(", ", state.behaviours
+                .OfType<VRCAnimatorFaceTrackingBlendshapesSet>()
+                .SelectMany(behaviour => behaviour.blendSets)
+                .Select(blendSet => $"{blendSet.blendshapesSetName}={blendSet.weight.ToString(CultureInfo.InvariantCulture)}"));
+        }
+#else
+        [Test]
+        public void Build_WithFaceTrackingWeightsOnOlderSdk_WarnsOnceAndAddsNoBehaviours()
+        {
+            var avatarRoot = CreateAvatarWithFaceTrackingWeights();
+
+            var warnings = CaptureFacialExpressionControllerWarnings(() => ProcessAvatar(avatarRoot));
+
+            var mainLayer = GetFxController(avatarRoot).layers.Single(layer => layer.name == MainLayerName);
+            var states = CollectStates(mainLayer.stateMachine).ToList();
+            Assert.That(states.SelectMany(state => state.behaviours), Has.All.InstanceOf<VRCAnimatorTrackingControl>());
+            Assert.That(states.Single(state => state.name == "Inactive").behaviours, Is.Empty);
+            Assert.That(warnings, Is.EqualTo(new[]
+            {
+                "[FacialExpressionController] Controlling the weights of face tracking blendshapes sets requires VRChat SDK 3.10.6 or later. The weights are not set.",
+            }));
+        }
+#endif
+
+        private GameObject CreateAvatarWithFaceTrackingWeights()
+        {
+            var avatarRoot = CreateAvatar(out var fec);
+            AddBodyRenderer(avatarRoot);
+            fec.controlFaceTrackingWeights = true;
+            fec.faceTrackingBlendshapesSets = new List<FaceTrackingBlendshapesSetSetting>
+            {
+                new FaceTrackingBlendshapesSetSetting { blendshapesSetName = "Mouth", neutralWeight = 1f, expressionWeight = 0f },
+            };
+            fec.facialExpressionGroups[0].facialExpressions[0].motion = CreateTemporaryClip("Expression A", ("X", 100f));
+            return avatarRoot;
+        }
+
+        private static List<string> CaptureFacialExpressionControllerWarnings(System.Action action)
+        {
+            var messages = new List<string>();
+
+            void OnLogMessageReceived(string condition, string stackTrace, LogType type)
+            {
+                if (type == LogType.Warning && condition.StartsWith("[FacialExpressionController]", System.StringComparison.Ordinal))
+                {
+                    messages.Add(condition);
+                }
+            }
+
+            Application.logMessageReceived += OnLogMessageReceived;
+            try
+            {
+                action();
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLogMessageReceived;
+            }
+
+            return messages;
         }
 
         private void ProcessAvatar(GameObject avatarRoot)

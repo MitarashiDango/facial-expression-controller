@@ -1,5 +1,6 @@
 using System.Linq;
 using MitarashiDango.FacialExpressionController.Editor;
+using MitarashiDango.FacialExpressionController.Editor.Builders;
 using nadena.dev.modular_avatar.core;
 using nadena.dev.ndmf;
 using UnityEngine;
@@ -53,6 +54,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             }
 
             WarnInvalidDefaultGesturePresetNumbers(fec);
+            FaceTrackingBlendshapesSetBehaviourBuilder.WarnSettingIssues(fec, ctx.AvatarRootObject.GetComponent<VRCAvatarDescriptor>());
 
             var buildMotions = FacialExpressionBuildMotions.Create(ctx.AvatarRootObject, fec);
 

@@ -12,12 +12,14 @@ namespace MitarashiDango.FacialExpressionController.Editor.Builders
     {
         private readonly FacialExpressionController _fec;
         private readonly FacialExpressionBuildMotions _buildMotions;
+        private readonly FaceTrackingBlendshapesSetBehaviourBuilder _faceTrackingBehaviourBuilder;
 
         public ApplyFacialExpressionLayerBuilder(AnimationClip blankClip, FacialExpressionController fec, FacialExpressionBuildMotions buildMotions)
             : base(blankClip)
         {
             _fec = fec;
             _buildMotions = buildMotions ?? throw new ArgumentNullException(nameof(buildMotions));
+            _faceTrackingBehaviourBuilder = new FaceTrackingBlendshapesSetBehaviourBuilder(fec);
         }
 
         public override AnimatorControllerLayer Build()
@@ -31,6 +33,7 @@ namespace MitarashiDango.FacialExpressionController.Editor.Builders
             var inactiveState = layer.stateMachine.AddState("Inactive", new Vector3(500, 0, 0));
             inactiveState.writeDefaultValues = false;
             inactiveState.motion = blankAnimationClip;
+            inactiveState.behaviours = _faceTrackingBehaviourBuilder.BuildNeutralBehaviours();
 
             var danceModeState = layer.stateMachine.AddState("Dance Mode", new Vector3(500, 80, 0));
             danceModeState.writeDefaultValues = false;
@@ -38,11 +41,12 @@ namespace MitarashiDango.FacialExpressionController.Editor.Builders
             danceModeState.behaviours = new StateMachineBehaviour[]
             {
                 CreateVRCAnimatorTrackingControl(VRC_AnimatorTrackingControl.TrackingType.Animation, VRC_AnimatorTrackingControl.TrackingType.Animation)
-            };
+            }.Concat(_faceTrackingBehaviourBuilder.BuildNeutralBehaviours()).ToArray();
 
             var afkState = layer.stateMachine.AddState("AFK", new Vector3(500, 160, 0));
             afkState.writeDefaultValues = false;
             afkState.motion = blankAnimationClip;
+            afkState.behaviours = _faceTrackingBehaviourBuilder.BuildNeutralBehaviours();
 
             var neutralState = layer.stateMachine.AddState("Neutral", new Vector3(500, 240, 0));
             neutralState.writeDefaultValues = false;
@@ -50,7 +54,7 @@ namespace MitarashiDango.FacialExpressionController.Editor.Builders
             neutralState.behaviours = new StateMachineBehaviour[]
             {
                 CreateVRCAnimatorTrackingControl(VRC_AnimatorTrackingControl.TrackingType.Tracking, VRC_AnimatorTrackingControl.TrackingType.Tracking)
-            };
+            }.Concat(_faceTrackingBehaviourBuilder.BuildNeutralBehaviours()).ToArray();
 
             var gestureFacialExpressionsStateMachine = layer.stateMachine.AddStateMachine("Facial Expressions (Gesture)", new Vector3(500, 320, 0));
             gestureFacialExpressionsStateMachine.entryPosition = AnimatorLayout.DefaultEntryPosition;
@@ -319,13 +323,16 @@ namespace MitarashiDango.FacialExpressionController.Editor.Builders
                 state.timeParameter = motionTimeParameterName;
             }
 
+            var faceTrackingBehaviours = motion != null
+                ? _faceTrackingBehaviourBuilder.BuildExpressionBehaviours(facialExpression)
+                : _faceTrackingBehaviourBuilder.BuildNeutralBehaviours();
             state.behaviours = new StateMachineBehaviour[]
             {
                 CreateVRCAnimatorTrackingControl(
                     GetTrackingType(facialExpression?.eyeControlType ?? TrackingControlType.Tracking),
                     GetTrackingType(facialExpression?.mouthControlType ?? TrackingControlType.Tracking)
                 )
-            };
+            }.Concat(faceTrackingBehaviours).ToArray();
 
             return state;
         }

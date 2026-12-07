@@ -79,5 +79,9 @@ namespace MitarashiDango.FacialExpressionController
         /// 削除対象レイヤー情報
         /// </summary>
         public List<AnimatorLayerRemovalTarget> layerRemovalTargets = new List<AnimatorLayerRemovalTarget>();
+
+        public bool controlFaceTrackingWeights;
+
+        public List<FaceTrackingBlendshapesSetSetting> faceTrackingBlendshapesSets = new List<FaceTrackingBlendshapesSetSetting>();
     }
 }
