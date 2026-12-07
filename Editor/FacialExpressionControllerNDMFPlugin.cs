@@ -223,7 +223,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
 
         private void CreateAnimatorControllerProcess(BuildContext ctx, FacialExpressionController fec, FacialExpressionBuildMotions buildMotions)
         {
-            CreateMainAnimatorController(ctx, fec);
+            CreateMainAnimatorController(ctx, fec, buildMotions);
 
             if (buildMotions.DefaultMotion != null)
             {
@@ -241,10 +241,10 @@ namespace MitarashiDango.FacialExpressionController.Editor
             }
         }
 
-        private void CreateMainAnimatorController(BuildContext ctx, FacialExpressionController fec)
+        private void CreateMainAnimatorController(BuildContext ctx, FacialExpressionController fec, FacialExpressionBuildMotions buildMotions)
         {
             var builder = new FacialExpressionAnimatorControllerBuilder();
-            var ac = builder.CreateMainAnimatorController(ctx.AvatarRootObject, fec);
+            var ac = builder.CreateMainAnimatorController(ctx.AvatarRootObject, fec, buildMotions);
 
             var mergeAnimator = fec.gameObject.AddComponent<ModularAvatarMergeAnimator>();
             mergeAnimator.animator = ac;

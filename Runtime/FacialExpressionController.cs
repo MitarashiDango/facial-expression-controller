@@ -10,20 +10,24 @@ namespace MitarashiDango.FacialExpressionController
     public class FacialExpressionController : MonoBehaviour, IEditorOnly
     {
         /// <summary>
-        /// 既定の表情をブレンドシェイプから自動生成するかどうか (true: する, false: しない)
+        /// デフォルトの表情をブレンドシェイプから自動生成するかどうか (true: する, false: しない)
         /// </summary>
         public bool generateDefaultFacialExpressionAnimation;
 
         /// <summary>
-        /// 既定の表情<br />
-        /// 既定の表情をブレンドシェイプから自動生成する設定の場合、無視される
+        /// デフォルトの表情<br />
+        /// デフォルトの表情をブレンドシェイプから自動生成する設定の場合、無視される
         /// </summary>
         public Motion defaultFacialExpressionMotion;
+
+        public ZeroCurveRemovalMode defaultMotionZeroCurveRemoval;
 
         /// <summary>
         /// 表情切り替え時間
         /// </summary>
         public float transitionDuration = 0.1f;
+
+        public bool removeZeroBlendShapeCurves;
 
         public List<FacialExpressionGesturePreset> facialExpressionGesturePresets = new List<FacialExpressionGesturePreset>();
 

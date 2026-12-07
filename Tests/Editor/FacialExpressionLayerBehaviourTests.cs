@@ -17,6 +17,7 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
         // ブレンドシェイプで顔を調整したアバターを想定し、シーン上の値を 0 以外にする
         private const float SceneX = 30f;
         private const float SceneY = 0f;
+        private const float NonZeroSceneY = 20f;
         private const float ExpressionValue = 100f;
         private const float ToggleX = 70f;
         private const float TransitionDuration = 0.1f;
@@ -289,7 +290,7 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
         }
 
         // WD=false では、どのステートも値を書いていないブレンドシェイプであっても、SetBlendShapeWeight で設定した値を Animator が毎フレーム上書きする。
-        // そのため「外から設定された値」は、スクリプトではなく既定表情レイヤーより下のレイヤーで再現する。
+        // そのため「外から設定された値」は、スクリプトではなくデフォルトの表情レイヤーより下のレイヤーで再現する。
         [Test]
         public void DefaultFaceInactive_DoesNotOverwriteValuesFromOutside()
         {
@@ -344,6 +345,122 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
             Step(animator, FacialExpressionModeType.SelectedFacialExpressionInMenu, ExpressionA, CrossFadeFrames);
             Step(animator, FacialExpressionModeType.Inactive, 0, ReleaseFrames);
             AssertWeights(avatar, ToggleX, SceneY, "A -> Inactive");
+        }
+
+        [TestCase(true, SceneX, NonZeroSceneY)]
+        [TestCase(false, 0f, 0f)]
+        public void ZeroCurveRemoval_KeepsSceneValuesWhileExpressionsAreApplied(bool removeZeroBlendShapeCurves, float expectedXInExpressions, float expectedYInB)
+        {
+            var avatar = CreateAvatar();
+            avatar.Body.SetBlendShapeWeight(1, NonZeroSceneY);
+            avatar.Fec.removeZeroBlendShapeCurves = removeZeroBlendShapeCurves;
+            var group = Track(ScriptableObject.CreateInstance<FacialExpressionGroup>());
+            group.facialExpressions = new List<FacialExpression>
+            {
+                new FacialExpression { facialExpressionName = "A", motion = CreateClip("A", 1f, ("X", 0f), ("Y", ExpressionValue)) },
+                new FacialExpression { facialExpressionName = "B", motion = CreateClip("B", 1f, ("X", 0f), ("Y", 0f)) },
+            };
+            avatar.Fec.facialExpressionGroups = new List<FacialExpressionGroup> { group };
+            var animator = BuildAnimator(avatar, false);
+
+            Step(animator, FacialExpressionModeType.Neutral, 0, 4);
+            AssertWeights(avatar, SceneX, NonZeroSceneY, "Neutral");
+
+            Step(animator, FacialExpressionModeType.SelectedFacialExpressionInMenu, ExpressionA, CrossFadeFrames);
+            AssertWeights(avatar, expectedXInExpressions, ExpressionValue, "Neutral -> A");
+
+            Step(animator, FacialExpressionModeType.SelectedFacialExpressionInMenu, ExpressionB, CrossFadeFrames);
+            AssertWeights(avatar, expectedXInExpressions, expectedYInB, "A -> B");
+
+            Step(animator, FacialExpressionModeType.Neutral, 0, CrossFadeFrames);
+            AssertWeights(avatar, SceneX, NonZeroSceneY, "B -> Neutral");
+
+            Step(animator, FacialExpressionModeType.SelectedFacialExpressionInMenu, ExpressionA, CrossFadeFrames);
+            Step(animator, FacialExpressionModeType.Inactive, 0, ReleaseFrames);
+            AssertWeights(avatar, SceneX, NonZeroSceneY, "A -> Inactive");
+            AssertDefaultLayerState(animator, "Default Face Inactive");
+        }
+
+        [TestCase(BlendTreeType.Simple1D, 0.5f, 0f, false, false)]
+        [TestCase(BlendTreeType.Simple1D, 0.5f, 0f, false, true)]
+        [TestCase(BlendTreeType.Simple1D, 0.5f, 0f, true, false)]
+        [TestCase(BlendTreeType.Simple1D, 0.5f, 0f, true, true)]
+        [TestCase(BlendTreeType.Direct, 1f, 0.5f, false, false)]
+        [TestCase(BlendTreeType.Direct, 1f, 0.5f, false, true)]
+        [TestCase(BlendTreeType.Direct, 1f, 0.5f, true, false)]
+        [TestCase(BlendTreeType.Direct, 1f, 0.5f, true, true)]
+        public void ZeroCurveRemoval_BlendTreeWithShapeThatOnlySomeClipsSetToZero_KeepsBlendedValue(
+            BlendTreeType blendType,
+            float blendValue,
+            float blendValueY,
+            bool writeDefaults,
+            bool removeZeroBlendShapeCurves)
+        {
+            const float BlendedX = 50f;
+
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = removeZeroBlendShapeCurves;
+            var tree = Track(new BlendTree
+            {
+                name = "Expression Tree",
+                blendType = blendType,
+                blendParameter = BlendParameter,
+                useAutomaticThresholds = false,
+            });
+            tree.children = new[]
+            {
+                new ChildMotion { motion = CreateClip("Zero", 1f, ("X", 0f)), threshold = 0f, timeScale = 1f, directBlendParameter = BlendParameter },
+                new ChildMotion { motion = CreateClip("Non-zero", 1f, ("X", ExpressionValue)), threshold = 1f, timeScale = 1f, directBlendParameter = BlendParameterY },
+            };
+            var group = Track(ScriptableObject.CreateInstance<FacialExpressionGroup>());
+            group.facialExpressions = new List<FacialExpression>
+            {
+                new FacialExpression { facialExpressionName = "A", motion = tree },
+            };
+            avatar.Fec.facialExpressionGroups = new List<FacialExpressionGroup> { group };
+            var animator = BuildAnimator(avatar, writeDefaults, out _, addBlendParameter: true);
+            animator.SetFloat(BlendParameter, blendValue);
+            animator.SetFloat(BlendParameterY, blendValueY);
+
+            Step(animator, FacialExpressionModeType.Neutral, 0, 4);
+            AssertWeights(avatar, SceneX, SceneY, "Neutral");
+
+            Step(animator, FacialExpressionModeType.SelectedFacialExpressionInMenu, ExpressionA, CrossFadeFrames);
+            AssertWeights(avatar, BlendedX, SceneY, "Neutral -> A");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ZeroCurveRemoval_DirectBlendTreeWithShapeThatEveryClipSetsToZero_KeepsBlendedValue(bool removeZeroBlendShapeCurves)
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = removeZeroBlendShapeCurves;
+            var tree = Track(new BlendTree
+            {
+                name = "Expression Direct Tree",
+                blendType = BlendTreeType.Direct,
+            });
+            tree.children = new[]
+            {
+                new ChildMotion { motion = CreateClip("Zero 1", 1f, ("X", 0f), ("Y", ExpressionValue)), timeScale = 1f, directBlendParameter = BlendParameter },
+                new ChildMotion { motion = CreateClip("Zero 2", 1f, ("X", 0f)), timeScale = 1f, directBlendParameter = BlendParameterY },
+            };
+            var group = Track(ScriptableObject.CreateInstance<FacialExpressionGroup>());
+            group.facialExpressions = new List<FacialExpression>
+            {
+                new FacialExpression { facialExpressionName = "A", motion = tree },
+                new FacialExpression { facialExpressionName = "B", motion = CreateClip("B", 1f, ("X", ExpressionValue)) },
+            };
+            avatar.Fec.facialExpressionGroups = new List<FacialExpressionGroup> { group };
+            var animator = BuildAnimator(avatar, false, out _, addBlendParameter: true);
+            animator.SetFloat(BlendParameter, 1f);
+            animator.SetFloat(BlendParameterY, 1f);
+
+            Step(animator, FacialExpressionModeType.Neutral, 0, 4);
+            AssertWeights(avatar, SceneX, SceneY, "Neutral");
+
+            Step(animator, FacialExpressionModeType.SelectedFacialExpressionInMenu, ExpressionA, CrossFadeFrames);
+            AssertWeights(avatar, 0f, ExpressionValue, "Neutral -> A");
         }
 
         private sealed class TestAvatar
@@ -416,7 +533,8 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
             bool addBlendParameter = false,
             AnimationClip layerBelowDefaultClip = null)
         {
-            defaultMotion = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).DefaultMotion;
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+            defaultMotion = buildMotions.DefaultMotion;
             Assert.That(defaultMotion, Is.Not.Null, "The default facial expression layer should be generated.");
 
             var blank = Track(new AnimationClip { name = "blank" });
@@ -444,7 +562,7 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
                 controller.AddLayer(CreateSingleStateLayer("TOGGLE", toggleClip));
             }
 
-            controller.AddLayer(new ApplyFacialExpressionLayerBuilder(blank, avatar.Fec).Build());
+            controller.AddLayer(new ApplyFacialExpressionLayerBuilder(blank, avatar.Fec, buildMotions).Build());
 
             foreach (var layer in controller.layers)
             {

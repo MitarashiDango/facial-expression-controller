@@ -15,6 +15,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
         private const double DefaultGesturePresetRefreshIntervalSeconds = 0.25d;
 
         private VisualElement _defaultFacialExpressionMotionField;
+        private VisualElement _defaultMotionZeroCurveRemovalField;
         private VisualElement _afkExitWaitModeField;
         private VisualElement _afkExitWaitDurationField;
         private VisualElement _afkExitWaitConditions;
@@ -53,6 +54,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
 
             // 要素参照の取得
             _defaultFacialExpressionMotionField = root.Q("default-facial-expression-motion");
+            _defaultMotionZeroCurveRemovalField = root.Q("default-motion-zero-curve-removal");
             _afkExitWaitModeField = root.Q("afk-exit-wait-mode");
             _afkExitWaitDurationField = root.Q("afk-exit-wait-duration");
             _afkExitWaitConditions = root.Q("afk-exit-wait-conditions");
@@ -95,6 +97,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
         private void UpdateDefaultFaceVisibility(SerializedProperty generateDefaultProp)
         {
             _defaultFacialExpressionMotionField?.EnableInClassList("hidden", generateDefaultProp.boolValue);
+            _defaultMotionZeroCurveRemovalField?.EnableInClassList("hidden", generateDefaultProp.boolValue);
         }
 
         private void RefreshDefaultGesturePresetFieldsAndValidation(SerializedProperty leftProp, SerializedProperty rightProp)

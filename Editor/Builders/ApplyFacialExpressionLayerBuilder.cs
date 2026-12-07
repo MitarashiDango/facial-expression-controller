@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using MitarashiDango.FacialExpressionController;
@@ -10,11 +11,13 @@ namespace MitarashiDango.FacialExpressionController.Editor.Builders
     public class ApplyFacialExpressionLayerBuilder : LayerBuilderBase
     {
         private readonly FacialExpressionController _fec;
+        private readonly FacialExpressionBuildMotions _buildMotions;
 
-        public ApplyFacialExpressionLayerBuilder(AnimationClip blankClip, FacialExpressionController fec)
+        public ApplyFacialExpressionLayerBuilder(AnimationClip blankClip, FacialExpressionController fec, FacialExpressionBuildMotions buildMotions)
             : base(blankClip)
         {
             _fec = fec;
+            _buildMotions = buildMotions ?? throw new ArgumentNullException(nameof(buildMotions));
         }
 
         public override AnimatorControllerLayer Build()
@@ -307,7 +310,8 @@ namespace MitarashiDango.FacialExpressionController.Editor.Builders
             var state = stateMachine.AddState(stateName, position);
             state.speed = _fec.transitionDuration > 0 ? 1f / _fec.transitionDuration : 0f;
             state.writeDefaultValues = false;
-            state.motion = facialExpression?.motion != null ? facialExpression.motion : blankAnimationClip;
+            var motion = _buildMotions.GetExpressionMotion(facialExpression);
+            state.motion = motion != null ? motion : blankAnimationClip;
 
             if (!string.IsNullOrEmpty(motionTimeParameterName))
             {

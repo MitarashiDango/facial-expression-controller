@@ -47,7 +47,7 @@ namespace MitarashiDango.FacialExpressionController.Editor.Builders
             activeState.writeDefaultValues = false;
             activeState.motion = _defaultMotion;
 
-            // このステートは、モードが Inactive になっても、表情適用レイヤーのクロスフェードが終わるまで既定表情の値を書き続ける
+            // このステートは、モードが Inactive になっても、表情適用レイヤーのクロスフェードが終わるまでデフォルトの表情の値を書き続ける
             var releasingState = layer.stateMachine.AddState("Default Face Releasing", new Vector3(450, 40, 0));
             releasingState.writeDefaultValues = false;
             releasingState.speed = 1f;

@@ -4,8 +4,10 @@
         <ui:VisualElement>
             <uie:PropertyField label="デフォルトの表情アニメーションを自動生成" tooltip="デフォルトの表情アニメーションをブレンドシェイプの値から自動生成します" binding-path="generateDefaultFacialExpressionAnimation" name="generate-default-facial-animation" />
             <uie:PropertyField label="デフォルトの表情アニメーション" binding-path="defaultFacialExpressionMotion" type="UnityEngine.Motion, UnityEngine.AnimationModule" name="default-facial-expression-motion" />
+            <uie:PropertyField label="値が 0 のカーブの除去" tooltip="ビルド時にデフォルトの表情アニメーションから値が 0 のブレンドシェイプカーブを取り除くかどうかを選びます。" binding-path="defaultMotionZeroCurveRemoval" type="MitarashiDango.FacialExpressionController.ZeroCurveRemovalMode, com.matcha-soft.facial-expression-controller.runtime" name="default-motion-zero-curve-removal" />
             <uie:PropertyField label="表情トランジション時間" binding-path="transitionDuration" name="transition-duration" />
             <ui:HelpBox name="transition-duration-warning" text="トランジション時間は0以上の値を設定してください。" message-type="Warning" class="hidden" />
+            <uie:PropertyField label="値が 0 のカーブを除去する" tooltip="ビルド時に表情アニメーションから値が 0 のブレンドシェイプカーブを取り除きます。デフォルトの表情アニメーションの「値が 0 のカーブの除去」が「全体の設定に従う」のときは、そのアニメーションからも取り除きます。取り除いたブレンドシェイプは、表情を適用している間も適用していないときと同じ値になります。指定したデフォルトの表情アニメーションで 0 以外の値にしているブレンドシェイプは、表情アニメーションから取り除きません。除去するかどうかは表情ごとの設定で変更できます。" binding-path="removeZeroBlendShapeCurves" name="remove-zero-blend-shape-curves" />
         </ui:VisualElement>
     </ui:Foldout>
     <ui:Foldout text="表情設定" value="true">

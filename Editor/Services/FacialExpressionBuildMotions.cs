@@ -18,15 +18,31 @@ namespace MitarashiDango.FacialExpressionController.Editor
         private const string ResetOnlyDefaultClipName = "Default Facial Expression (Reset)";
         private const float DefaultClipFrameRate = 60f;
 
-        private FacialExpressionBuildMotions(Motion defaultMotion)
+        private readonly bool _removeZeroBlendShapeCurves;
+        private readonly ZeroCurveRemover _expressionZeroCurveRemover;
+
+        private FacialExpressionBuildMotions(bool removeZeroBlendShapeCurves, ZeroCurveRemover expressionZeroCurveRemover)
         {
-            DefaultMotion = defaultMotion;
+            _removeZeroBlendShapeCurves = removeZeroBlendShapeCurves;
+            _expressionZeroCurveRemover = expressionZeroCurveRemover;
         }
 
         /// <summary>
-        /// null なら既定表情レイヤーを生成しない。
+        /// null ならデフォルトの表情レイヤーを生成しない。
         /// </summary>
-        public Motion DefaultMotion { get; }
+        public Motion DefaultMotion { get; private set; }
+
+        public Motion GetExpressionMotion(FacialExpression facialExpression)
+        {
+            if (facialExpression == null || facialExpression.motion == null)
+            {
+                return null;
+            }
+
+            return IsZeroCurveRemovalEnabled(facialExpression.zeroCurveRemoval, _removeZeroBlendShapeCurves)
+                ? _expressionZeroCurveRemover.Remove(facialExpression.motion)
+                : facialExpression.motion;
+        }
 
         public static FacialExpressionBuildMotions Create(GameObject avatarRootObject, FacialExpressionController fec)
         {
@@ -40,9 +56,30 @@ namespace MitarashiDango.FacialExpressionController.Editor
                 throw new ArgumentNullException(nameof(fec));
             }
 
-            var source = ResolveDefaultMotionSource(avatarRootObject, fec, out var ownsSource);
-            var resetTargets = CollectResetTargets(avatarRootObject, GetExpressionMotions(fec));
-            return new FacialExpressionBuildMotions(SupplementDefaultMotion(source, ownsSource, resetTargets));
+            var ownedClips = new HashSet<AnimationClip>();
+            var source = ResolveDefaultMotionSource(avatarRootObject, fec, ownedClips);
+            var userDefaultMotion = fec.generateDefaultFacialExpressionAnimation ? null : source;
+            var removalReport = new ZeroCurveRemovalReport();
+
+            var buildMotions = new FacialExpressionBuildMotions(
+                fec.removeZeroBlendShapeCurves,
+                new ZeroCurveRemover(CreateExpressionCurveRemovalRule(userDefaultMotion), removalReport, null));
+            var expressionMotions = GetFacialExpressions(fec)
+                .Select(buildMotions.GetExpressionMotion)
+                .Where(motion => motion != null)
+                .ToList();
+
+            var defaultMotion = source;
+            if (userDefaultMotion != null && IsZeroCurveRemovalEnabled(fec.defaultMotionZeroCurveRemoval, fec.removeZeroBlendShapeCurves))
+            {
+                defaultMotion = new ZeroCurveRemover(IsZeroBlendShapeCurve, removalReport, ownedClips).Remove(userDefaultMotion);
+            }
+
+            removalReport.LogRemovedCurves();
+
+            var resetTargets = CollectResetTargets(avatarRootObject, expressionMotions);
+            buildMotions.DefaultMotion = SupplementDefaultMotion(defaultMotion, ownedClips, resetTargets);
+            return buildMotions;
         }
 
         internal static bool IsConstantCurve(AnimationCurve curve, float value)
@@ -92,10 +129,8 @@ namespace MitarashiDango.FacialExpressionController.Editor
             return duplicated;
         }
 
-        private static Motion ResolveDefaultMotionSource(GameObject avatarRootObject, FacialExpressionController fec, out bool ownsSource)
+        private static Motion ResolveDefaultMotionSource(GameObject avatarRootObject, FacialExpressionController fec, ISet<AnimationClip> ownedClips)
         {
-            ownsSource = false;
-
             if (fec.generateDefaultFacialExpressionAnimation)
             {
                 var generator = new FacialExpressionAnimationGenerator();
@@ -107,7 +142,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
                 }
 
                 // 自動生成したクリップはこのビルド専用のため、複製せずに加工してよい
-                ownsSource = true;
+                ownedClips.Add(generated);
                 return generated;
             }
 
@@ -120,7 +155,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             return EnumerateLeafClips(userMotion).Any() ? userMotion : null;
         }
 
-        private static IEnumerable<Motion> GetExpressionMotions(FacialExpressionController fec)
+        private static IEnumerable<FacialExpression> GetFacialExpressions(FacialExpressionController fec)
         {
             var facialExpressions = new List<FacialExpression>();
 
@@ -148,9 +183,53 @@ namespace MitarashiDango.FacialExpressionController.Editor
                 facialExpressions.AddRange(group.facialExpressions);
             }
 
-            return facialExpressions
-                .Where(facialExpression => facialExpression != null && facialExpression.motion != null)
-                .Select(facialExpression => facialExpression.motion);
+            return facialExpressions;
+        }
+
+        private static bool IsZeroCurveRemovalEnabled(ZeroCurveRemovalMode mode, bool controllerSetting)
+        {
+            switch (mode)
+            {
+                case ZeroCurveRemovalMode.UseControllerSetting:
+                    return controllerSetting;
+                case ZeroCurveRemovalMode.Remove:
+                    return true;
+                case ZeroCurveRemovalMode.Keep:
+                    return false;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(mode), mode, null);
+            }
+        }
+
+        /// <summary>
+        /// デフォルトの表情が 0 以外の値にしているブレンドシェイプは、表情の 0 がその値を打ち消している場合があるため、除去しない。
+        /// </summary>
+        private static Func<AnimationClip, EditorCurveBinding, bool> CreateExpressionCurveRemovalRule(Motion userDefaultMotion)
+        {
+            var keptBindings = new HashSet<(string path, string propertyName)>();
+            foreach (var clip in EnumerateLeafClips(userDefaultMotion))
+            {
+                foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+                {
+                    if (!IsBlendShapeBinding(binding))
+                    {
+                        continue;
+                    }
+
+                    var curve = AnimationUtility.GetEditorCurve(clip, binding);
+                    if (curve != null && curve.length > 0 && !IsConstantCurve(curve, 0f))
+                    {
+                        keptBindings.Add((binding.path, binding.propertyName));
+                    }
+                }
+            }
+
+            return (clip, binding) => !keptBindings.Contains((binding.path, binding.propertyName)) && IsZeroBlendShapeCurve(clip, binding);
+        }
+
+        private static bool IsZeroBlendShapeCurve(AnimationClip clip, EditorCurveBinding binding)
+        {
+            return IsBlendShapeBinding(binding) && IsConstantCurve(AnimationUtility.GetEditorCurve(clip, binding), 0f);
         }
 
         private static List<ResetTarget> CollectResetTargets(GameObject avatarRootObject, IEnumerable<Motion> expressionMotions)
@@ -244,7 +323,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             return binding.propertyName.Substring(BlendShapePropertyPrefix.Length);
         }
 
-        private static Motion SupplementDefaultMotion(Motion source, bool ownsSource, IReadOnlyList<ResetTarget> resetTargets)
+        private static Motion SupplementDefaultMotion(Motion source, ISet<AnimationClip> ownedClips, IReadOnlyList<ResetTarget> resetTargets)
         {
             if (resetTargets.Count == 0)
             {
@@ -262,7 +341,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
                 return source;
             }
 
-            var transformer = new LeafClipTransformer(clip => SupplementClip(clip, resetTargets, ownsSource));
+            var transformer = new LeafClipTransformer(clip => SupplementClip(clip, resetTargets, ownedClips.Contains(clip)));
             return transformer.Transform(source);
         }
 
@@ -375,6 +454,127 @@ namespace MitarashiDango.FacialExpressionController.Editor
             public string Path { get; }
             public string PropertyName { get; }
             public float Value { get; }
+        }
+
+        private sealed class ZeroCurveRemover
+        {
+            private readonly Func<AnimationClip, EditorCurveBinding, bool> _isRemovableCurve;
+            private readonly ZeroCurveRemovalReport _report;
+            private readonly ISet<AnimationClip> _createdClips;
+            private readonly Dictionary<Motion, Motion> _results = new Dictionary<Motion, Motion>();
+
+            public ZeroCurveRemover(
+                Func<AnimationClip, EditorCurveBinding, bool> isRemovableCurve,
+                ZeroCurveRemovalReport report,
+                ISet<AnimationClip> createdClips)
+            {
+                _isRemovableCurve = isRemovableCurve;
+                _report = report;
+                _createdClips = createdClips;
+            }
+
+            public Motion Remove(Motion motion)
+            {
+                if (_results.TryGetValue(motion, out var result))
+                {
+                    return result;
+                }
+
+                var removedBindings = CollectRemovedBindings(motion);
+
+                // Direct BlendTree はウェイトの合計が 1 とは限らないため、WD=false でカーブを取り除くとブレンドしたあとの値が変わる
+                if (removedBindings.Count > 0 && ContainsDirectBlendTree(motion))
+                {
+                    _report.WarnDirectBlendTree(motion);
+                    result = motion;
+                }
+                else
+                {
+                    result = new LeafClipTransformer(clip => RemoveCurves(clip, removedBindings)).Transform(motion);
+                }
+
+                _results.Add(motion, result);
+                return result;
+            }
+
+            /// <summary>
+            /// BlendTree の一部のクリップからだけカーブを取り除くと、ブレンドしたあとの値が変わるため、カーブを持つすべてのクリップで取り除けるバインディングだけを対象にする。
+            /// </summary>
+            private HashSet<(string path, string propertyName)> CollectRemovedBindings(Motion motion)
+            {
+                var removable = new HashSet<(string path, string propertyName)>();
+                var kept = new HashSet<(string path, string propertyName)>();
+                foreach (var clip in EnumerateLeafClips(motion))
+                {
+                    foreach (var binding in AnimationUtility.GetCurveBindings(clip).Where(IsBlendShapeBinding))
+                    {
+                        var key = (binding.path, binding.propertyName);
+                        if (_isRemovableCurve(clip, binding))
+                        {
+                            removable.Add(key);
+                        }
+                        else
+                        {
+                            kept.Add(key);
+                        }
+                    }
+                }
+
+                removable.ExceptWith(kept);
+                return removable;
+            }
+
+            private AnimationClip RemoveCurves(AnimationClip clip, ISet<(string path, string propertyName)> removedBindingKeys)
+            {
+                var removedBindings = AnimationUtility.GetCurveBindings(clip)
+                    .Where(binding => IsBlendShapeBinding(binding) && removedBindingKeys.Contains((binding.path, binding.propertyName)))
+                    .ToArray();
+
+                if (removedBindings.Length == 0)
+                {
+                    return clip;
+                }
+
+                var result = DuplicateClip(clip);
+                AnimationUtility.SetEditorCurves(result, removedBindings, new AnimationCurve[removedBindings.Length]);
+                _report.AddRemovedCurves(clip, removedBindings);
+                _createdClips?.Add(result);
+                return result;
+            }
+        }
+
+        private sealed class ZeroCurveRemovalReport
+        {
+            private readonly HashSet<(AnimationClip sourceClip, string path, string propertyName)> _removedCurves =
+                new HashSet<(AnimationClip sourceClip, string path, string propertyName)>();
+            private readonly HashSet<Motion> _directBlendTreeMotions = new HashSet<Motion>();
+
+            public void AddRemovedCurves(AnimationClip sourceClip, IEnumerable<EditorCurveBinding> removedBindings)
+            {
+                foreach (var binding in removedBindings)
+                {
+                    _removedCurves.Add((sourceClip, binding.path, binding.propertyName));
+                }
+            }
+
+            public void WarnDirectBlendTree(Motion motion)
+            {
+                if (_directBlendTreeMotions.Add(motion))
+                {
+                    Debug.LogWarning($"[FacialExpressionController] The motion contains a Direct BlendTree, so zero-value blend shape curves were not removed from it: {motion.name}");
+                }
+            }
+
+            public void LogRemovedCurves()
+            {
+                if (_removedCurves.Count == 0)
+                {
+                    return;
+                }
+
+                var clipCount = _removedCurves.Select(curve => curve.sourceClip).Distinct().Count();
+                Debug.Log($"[FacialExpressionController] Removed zero-value blend shape curves. Curves: {_removedCurves.Count}, Clips: {clipCount}.");
+            }
         }
 
         /// <summary>
