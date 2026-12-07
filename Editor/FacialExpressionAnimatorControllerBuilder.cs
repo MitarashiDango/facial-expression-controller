@@ -91,12 +91,18 @@ namespace MitarashiDango.FacialExpressionController.Editor
             return MiscUtil.GetPathInHierarchy(waitClipTarget, avatarRootObject);
         }
 
-        public AnimatorController CreateDefaultFacialExpressionAnimatorController(BuildContext ctx, FacialExpressionController fec)
+        public AnimatorController CreateDefaultFacialExpressionAnimatorController(BuildContext ctx, FacialExpressionController fec, FacialExpressionBuildMotions buildMotions)
         {
+            if (buildMotions == null)
+            {
+                throw new System.ArgumentNullException(nameof(buildMotions));
+            }
+
             var blankClip = new AnimationClip
             {
                 name = "blank"
             };
+            var waitClipTargetPath = EnsureWaitClipTargetPath(ctx.AvatarRootObject);
 
             var parameters = new Parameters(fec);
 
@@ -107,10 +113,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             };
 
             // デフォルト表情レイヤーの構築
-            if (fec.defaultFacialExpressionMotion != null || fec.generateDefaultFacialExpressionAnimation)
-            {
-                ac.AddLayer(new DefaultFacialExpressionLayerBuilder(blankClip, fec, ctx.AvatarRootObject).Build());
-            }
+            ac.AddLayer(new DefaultFacialExpressionLayerBuilder(blankClip, fec, buildMotions.DefaultMotion, waitClipTargetPath).Build());
 
             return ac;
         }
