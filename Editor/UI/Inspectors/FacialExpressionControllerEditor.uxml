@@ -24,6 +24,12 @@
             <uie:PropertyField label="表情ロック用Contact Receiver" binding-path="facialExpressionLockContactReceiver" name="facial-expression-lock-contact-receiver" />
         </ui:VisualElement>
     </ui:Foldout>
+    <ui:Foldout text="フェイストラッキング設定" value="false">
+        <ui:VisualElement>
+            <uie:PropertyField label="ウェイトを制御する" tooltip="Avatar Descriptor のフェイストラッキング設定にある Blendshapes Set のウェイトを、表情に合わせて切り替えます。ウェイトは、表情を適用していないときと、表情を適用している間のそれぞれについてセットごとに指定します。VRChat SDK 3.10.6 以上が必要です。" binding-path="controlFaceTrackingWeights" name="control-face-tracking-weights" />
+            <ui:ListView show-border="true" virtualization-method="DynamicHeight" show-foldout-header="true" show-add-remove-footer="true" reorder-mode="Animated" header-title="制御する Blendshapes Set" binding-path="faceTrackingBlendshapesSets" name="face-tracking-blendshapes-sets" />
+        </ui:VisualElement>
+    </ui:Foldout>
     <ui:Foldout text="既存表情レイヤー削除設定" value="false">
         <ui:VisualElement>
             <uie:PropertyField label="既存の表情制御レイヤーを削除する" binding-path="removeExistingFacialExpressionLayers" name="remove-existing-facial-expression-layers" />

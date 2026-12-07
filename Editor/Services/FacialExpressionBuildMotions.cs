@@ -64,7 +64,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             var buildMotions = new FacialExpressionBuildMotions(
                 fec.removeZeroBlendShapeCurves,
                 new ZeroCurveRemover(CreateExpressionCurveRemovalRule(userDefaultMotion), removalReport, null));
-            var expressionMotions = GetFacialExpressions(fec)
+            var expressionMotions = FacialExpressionBuildUtil.GetFacialExpressions(fec)
                 .Select(buildMotions.GetExpressionMotion)
                 .Where(motion => motion != null)
                 .ToList();
@@ -153,37 +153,6 @@ namespace MitarashiDango.FacialExpressionController.Editor
             }
 
             return EnumerateLeafClips(userMotion).Any() ? userMotion : null;
-        }
-
-        private static IEnumerable<FacialExpression> GetFacialExpressions(FacialExpressionController fec)
-        {
-            var facialExpressions = new List<FacialExpression>();
-
-            if (fec.facialExpressionGesturePresets != null)
-            {
-                foreach (var preset in fec.facialExpressionGesturePresets)
-                {
-                    if (preset == null)
-                    {
-                        continue;
-                    }
-
-                    facialExpressions.Add(preset.fist);
-                    facialExpressions.Add(preset.handOpen);
-                    facialExpressions.Add(preset.fingerPoint);
-                    facialExpressions.Add(preset.victory);
-                    facialExpressions.Add(preset.rockNRoll);
-                    facialExpressions.Add(preset.handGun);
-                    facialExpressions.Add(preset.thumbsUp);
-                }
-            }
-
-            foreach (var group in FacialExpressionBuildUtil.GetValidGroups(fec))
-            {
-                facialExpressions.AddRange(group.facialExpressions);
-            }
-
-            return facialExpressions;
         }
 
         private static bool IsZeroCurveRemovalEnabled(ZeroCurveRemovalMode mode, bool controllerSetting)

@@ -20,6 +20,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
         private VisualElement _afkExitWaitDurationField;
         private VisualElement _afkExitWaitConditions;
         private VisualElement _layerRemovalTargetsField;
+        private VisualElement _faceTrackingBlendshapesSetsField;
         private VisualElement _defaultLeftGesturePresetField;
         private VisualElement _defaultRightGesturePresetField;
         private HelpBox _transitionDurationWarning;
@@ -59,6 +60,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             _afkExitWaitDurationField = root.Q("afk-exit-wait-duration");
             _afkExitWaitConditions = root.Q("afk-exit-wait-conditions");
             _layerRemovalTargetsField = root.Q("layer-removal-targets");
+            _faceTrackingBlendshapesSetsField = root.Q("face-tracking-blendshapes-sets");
             _defaultLeftGesturePresetField = root.Q("default-left-gesture-preset");
             _defaultRightGesturePresetField = root.Q("default-right-gesture-preset");
             _transitionDurationWarning = root.Q<HelpBox>("transition-duration-warning");
@@ -73,6 +75,8 @@ namespace MitarashiDango.FacialExpressionController.Editor
             var afkExitWaitModeProp = serializedObject.FindProperty("afkExitWaitMode");
             var transitionDurationProp = serializedObject.FindProperty("transitionDuration");
             var removeExistingFacialExpressionLayersProp = serializedObject.FindProperty("removeExistingFacialExpressionLayers");
+            var controlFaceTrackingWeightsProp = serializedObject.FindProperty("controlFaceTrackingWeights");
+            var faceTrackingBlendshapesSetsProp = serializedObject.FindProperty("faceTrackingBlendshapesSets");
 
             // プロパティ変更の監視
             root.TrackPropertyValue(generateDefaultProp, _ => UpdateDefaultFaceVisibility(generateDefaultProp));
@@ -83,6 +87,8 @@ namespace MitarashiDango.FacialExpressionController.Editor
             root.TrackPropertyValue(afkExitWaitModeProp, _ => UpdateAFKFieldsVisibility(useAFKModeProp, afkExitWaitModeProp));
             root.TrackPropertyValue(transitionDurationProp, _ => UpdateTransitionDurationValidation(transitionDurationProp));
             root.TrackPropertyValue(removeExistingFacialExpressionLayersProp, _ => UpdateLayersToRemoveVisibility(removeExistingFacialExpressionLayersProp));
+            root.TrackPropertyValue(controlFaceTrackingWeightsProp, _ => UpdateFaceTrackingBlendshapesSetsVisibility(controlFaceTrackingWeightsProp));
+            root.Q<ListView>("face-tracking-blendshapes-sets").itemsAdded += indices => InitializeAddedFaceTrackingBlendshapesSets(faceTrackingBlendshapesSetsProp, indices);
 
             // 初期表示状態の設定
             UpdateDefaultFaceVisibility(generateDefaultProp);
@@ -90,6 +96,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             UpdateAFKFieldsVisibility(useAFKModeProp, afkExitWaitModeProp);
             UpdateTransitionDurationValidation(transitionDurationProp);
             UpdateLayersToRemoveVisibility(removeExistingFacialExpressionLayersProp);
+            UpdateFaceTrackingBlendshapesSetsVisibility(controlFaceTrackingWeightsProp);
 
             return root;
         }
@@ -379,6 +386,23 @@ namespace MitarashiDango.FacialExpressionController.Editor
         private void UpdateLayersToRemoveVisibility(SerializedProperty removeExistingFacialExpressionLayersProp)
         {
             _layerRemovalTargetsField?.EnableInClassList("hidden", !removeExistingFacialExpressionLayersProp.boolValue);
+        }
+
+        private void UpdateFaceTrackingBlendshapesSetsVisibility(SerializedProperty controlFaceTrackingWeightsProp)
+        {
+            _faceTrackingBlendshapesSetsField?.EnableInClassList("hidden", !controlFaceTrackingWeightsProp.boolValue);
+        }
+
+        // ListView で追加した要素にはフィールドの初期値が入らないため、初期値で置き換える
+        private void InitializeAddedFaceTrackingBlendshapesSets(SerializedProperty faceTrackingBlendshapesSetsProp, IEnumerable<int> indices)
+        {
+            serializedObject.Update();
+            foreach (var index in indices)
+            {
+                faceTrackingBlendshapesSetsProp.GetArrayElementAtIndex(index).boxedValue = new FaceTrackingBlendshapesSetSetting();
+            }
+
+            serializedObject.ApplyModifiedProperties();
         }
 
         private sealed class DefaultGesturePresetChoice
