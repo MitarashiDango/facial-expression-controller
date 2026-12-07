@@ -613,6 +613,627 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
             Assert.That(EditorUtility.IsDirty(leafAsset), Is.False);
         }
 
+        [Test]
+        public void ZeroCurveRemoval_RemovesOnlyCurvesThatStayAtZero()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var clip = CreateClip("Expression",
+                ("Body", "SingleKey", new AnimationCurve(new Keyframe(0f, 0f, 5f, 5f))),
+                ("Body", "SingleKeyWithinTolerance", new AnimationCurve(new Keyframe(0f, 0.00005f))),
+                ("Body", "SingleKeyOutsideTolerance", new AnimationCurve(new Keyframe(0f, 0.001f))),
+                ("Body", "MultipleKeys", Constant(0f)),
+                ("Body", "MultipleKeysWithinTolerance", new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(1f, 0.00005f))),
+                ("Body", "MultipleKeysOutsideTolerance", new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(1f, 0.001f))),
+                ("Body", "NonZeroTangent", new AnimationCurve(new Keyframe(0f, 0f, 0f, 1f), new Keyframe(1f, 0f))),
+                ("Body", "ConstantInterpolation", new AnimationCurve(
+                    new Keyframe(0f, 0f, float.PositiveInfinity, float.PositiveInfinity),
+                    new Keyframe(1f, 0f, float.PositiveInfinity, float.PositiveInfinity))));
+            var expression = Expression(clip);
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            var motion = Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).GetExpressionMotion(expression));
+
+            Assert.That(motion, Is.Not.SameAs(clip));
+            Assert.That(motion.name, Is.EqualTo(clip.name));
+            Assert.That(GetBlendShapeValues((AnimationClip)motion).Keys, Is.EquivalentTo(new[]
+            {
+                "Body:SingleKeyOutsideTolerance",
+                "Body:MultipleKeysOutsideTolerance",
+                "Body:NonZeroTangent",
+            }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_KeepsCurvesFromZeroAndCurvesOtherThanBlendShapes()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var fromZero = AnimationCurve.Linear(0f, 0f, 1f, 100f);
+            var clip = CreateClip("Expression", ("Body", "Zero", Constant(0f)), ("Body", "FromZero", fromZero));
+            clip.SetCurve("Body", typeof(Transform), "localPosition.x", Constant(0f));
+            clip.SetCurve("Body", typeof(SkinnedMeshRenderer), "material._Color.r", Constant(0f));
+            clip.SetCurve("Body", typeof(GameObject), "m_IsActive", Constant(0f));
+            var expression = Expression(clip);
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            var motion = (AnimationClip)Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).GetExpressionMotion(expression));
+
+            var resultCurveKeys = GetCurveKeys(motion);
+            Assert.That(resultCurveKeys, Is.EquivalentTo(GetCurveKeys(clip).Where(key => key != "Body|SkinnedMeshRenderer|blendShape.Zero")));
+            Assert.That(resultCurveKeys, Does.Contain("Body|SkinnedMeshRenderer|material._Color.r"));
+            Assert.That(resultCurveKeys, Does.Contain("Body|GameObject|m_IsActive"));
+            Assert.That(resultCurveKeys, Has.Some.StartsWith("Body|Transform|"));
+            Assert.That(resultCurveKeys, Does.Not.Contain("Body|SkinnedMeshRenderer|blendShape.Zero"));
+            var fromZeroBinding = EditorCurveBinding.FloatCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.FromZero");
+            Assert.That(
+                AnimationUtility.GetEditorCurve(motion, fromZeroBinding).keys.Select(key => (key.time, key.value)),
+                Is.EqualTo(fromZero.keys.Select(key => (key.time, key.value))));
+        }
+
+        [TestCase(false, ZeroCurveRemovalMode.UseControllerSetting, false)]
+        [TestCase(false, ZeroCurveRemovalMode.Remove, true)]
+        [TestCase(false, ZeroCurveRemovalMode.Keep, false)]
+        [TestCase(true, ZeroCurveRemovalMode.UseControllerSetting, true)]
+        [TestCase(true, ZeroCurveRemovalMode.Remove, true)]
+        [TestCase(true, ZeroCurveRemovalMode.Keep, false)]
+        public void ZeroCurveRemoval_FollowsControllerSettingUnlessExpressionOverridesIt(bool removeZeroBlendShapeCurves, ZeroCurveRemovalMode mode, bool expectedRemoved)
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = removeZeroBlendShapeCurves;
+            var clip = CreateClip("Expression", ("Body", "Zero", Constant(0f)), ("Body", "NonZero", Constant(100f)));
+            var expression = Expression(clip, mode);
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            var motion = Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).GetExpressionMotion(expression));
+
+            var expectedShapes = expectedRemoved ? new[] { "Body:NonZero" } : new[] { "Body:Zero", "Body:NonZero" };
+            Assert.That(ReferenceEquals(motion, clip), Is.EqualTo(!expectedRemoved));
+            Assert.That(GetBlendShapeValues((AnimationClip)motion).Keys, Is.EquivalentTo(expectedShapes));
+        }
+
+        [TestCase(false, ZeroCurveRemovalMode.UseControllerSetting, false)]
+        [TestCase(false, ZeroCurveRemovalMode.Remove, true)]
+        [TestCase(false, ZeroCurveRemovalMode.Keep, false)]
+        [TestCase(true, ZeroCurveRemovalMode.UseControllerSetting, true)]
+        [TestCase(true, ZeroCurveRemovalMode.Remove, true)]
+        [TestCase(true, ZeroCurveRemovalMode.Keep, false)]
+        public void ZeroCurveRemoval_UserDefaultMotion_FollowsControllerSettingUnlessOverridden(bool removeZeroBlendShapeCurves, ZeroCurveRemovalMode mode, bool expectedRemoved)
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = removeZeroBlendShapeCurves;
+            avatar.Fec.defaultMotionZeroCurveRemoval = mode;
+            var userDefault = CreateClip("User Default", ("Body", "Zero", Constant(0f)), ("Body", "NonZero", Constant(50f)));
+            avatar.Fec.defaultFacialExpressionMotion = userDefault;
+
+            var defaultMotion = Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).DefaultMotion);
+
+            var expectedShapes = expectedRemoved ? new[] { "Body:NonZero" } : new[] { "Body:Zero", "Body:NonZero" };
+            Assert.That(ReferenceEquals(defaultMotion, userDefault), Is.EqualTo(!expectedRemoved));
+            Assert.That(defaultMotion.name, Is.EqualTo(userDefault.name));
+            Assert.That(GetBlendShapeValues((AnimationClip)defaultMotion).Keys, Is.EquivalentTo(expectedShapes));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_SharedMotion_EachExpressionGetsItsOwnResult()
+        {
+            var avatar = CreateAvatar();
+            var shared = CreateClip("Shared", ("Body", "Zero", Constant(0f)), ("Body", "NonZero", Constant(100f)));
+            var removed = Expression(shared, ZeroCurveRemovalMode.Remove);
+            var kept = Expression(shared, ZeroCurveRemovalMode.Keep);
+            var removedAgain = Expression(shared, ZeroCurveRemovalMode.Remove);
+            var preset = CreateTemporary<FacialExpressionGesturePreset>();
+            preset.fist = Expression(shared);
+            avatar.Fec.facialExpressionGesturePresets = new List<FacialExpressionGesturePreset> { preset };
+            SetGroupFacialExpressions(avatar.Fec, removed, kept, removedAgain);
+
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+            var removedMotion = Track(buildMotions.GetExpressionMotion(removed));
+
+            Assert.That(removedMotion, Is.Not.SameAs(shared));
+            Assert.That(removedMotion.name, Is.EqualTo(shared.name));
+            Assert.That(GetBlendShapeValues((AnimationClip)removedMotion).Keys, Is.EquivalentTo(new[] { "Body:NonZero" }));
+            Assert.That(buildMotions.GetExpressionMotion(removedAgain), Is.SameAs(removedMotion), "The same source motion should be processed only once.");
+            Assert.That(buildMotions.GetExpressionMotion(kept), Is.SameAs(shared));
+            Assert.That(buildMotions.GetExpressionMotion(preset.fist), Is.SameAs(shared));
+            Assert.That(GetBlendShapeValues(shared).Keys, Is.EquivalentTo(new[] { "Body:Zero", "Body:NonZero" }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_KeepsZeroCurvesOfShapesThatUserDefaultMotionSetsToNonZero()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            avatar.Fec.defaultMotionZeroCurveRemoval = ZeroCurveRemovalMode.Keep;
+            avatar.Fec.defaultFacialExpressionMotion = CreateClip("User Default",
+                ("Body", "NonZeroInDefault", Constant(50f)),
+                ("Body", "ZeroInDefault", Constant(0f)),
+                ("Hair", "NonZeroInOtherRenderer", Constant(50f)));
+            var expression = Expression(CreateClip("Expression",
+                ("Body", "NonZeroInDefault", Constant(0f)),
+                ("Body", "ZeroInDefault", Constant(0f)),
+                ("Body", "NotInDefault", Constant(0f)),
+                ("Body", "NonZeroInOtherRenderer", Constant(0f)),
+                ("Body", "Smile", Constant(100f))));
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            var motion = (AnimationClip)Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).GetExpressionMotion(expression));
+
+            Assert.That(GetBlendShapeValues(motion), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:NonZeroInDefault", 0f },
+                { "Body:Smile", 100f },
+            }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_AutoGeneratedDefault_IsNotRemovedAndGivesNoException()
+        {
+            var avatar = CreateAvatar();
+            AddRenderer(avatar.Root, "Body", ("X", 30f), ("Y", 0f));
+            avatar.Root.AddComponent<VRCAvatarDescriptor>();
+            avatar.Fec.generateDefaultFacialExpressionAnimation = true;
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            avatar.Fec.defaultMotionZeroCurveRemoval = ZeroCurveRemovalMode.Remove;
+            avatar.Fec.defaultFacialExpressionMotion = CreateClip("Ignored User Default", ("Body", "X", Constant(50f)));
+            var expression = Expression(CreateClip("Expression", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(100f))));
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+            var motion = (AnimationClip)Track(buildMotions.GetExpressionMotion(expression));
+            var defaultMotion = (AnimationClip)Track(buildMotions.DefaultMotion);
+
+            Assert.That(GetBlendShapeValues(motion), Is.EquivalentTo(new Dictionary<string, float> { { "Body:Y", 100f } }));
+            Assert.That(defaultMotion.name, Is.EqualTo("Default Facial Expression (Auto Generated)"));
+            Assert.That(GetBlendShapeValues(defaultMotion), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:X", 30f },
+                { "Body:Y", 0f },
+            }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_BlendTree_RemovesFromEveryClipAndKeepsTreeSettings()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var zeroLeaf = CreateClip("Zero Leaf", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(100f)));
+            var nestedZeroLeaf = CreateClip("Nested Zero Leaf", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(50f)));
+            var leafWithoutX = CreateClip("Leaf Without X", ("Body", "Y", Constant(30f)));
+            var subtree = CreateTemporary(new BlendTree
+            {
+                name = "Expression Subtree",
+                blendType = BlendTreeType.SimpleDirectional2D,
+                blendParameter = "FecTestBlendX",
+                blendParameterY = "FecTestBlendY",
+                useAutomaticThresholds = false,
+            });
+            subtree.AddChild(nestedZeroLeaf, new Vector2(0f, 1f));
+            subtree.AddChild(leafWithoutX, new Vector2(1f, 0f));
+            var tree = CreateTemporary(new BlendTree
+            {
+                name = "Expression Tree",
+                blendType = BlendTreeType.Simple1D,
+                blendParameter = "FecTestBlend",
+                useAutomaticThresholds = false,
+            });
+            tree.AddChild(zeroLeaf, 0f);
+            tree.AddChild(subtree, 0.5f);
+            tree.AddChild(leafWithoutX, 1f);
+            var children = tree.children;
+            children[0].timeScale = 2f;
+            tree.children = children;
+            var expression = Expression(tree);
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            var resultTree = Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).GetExpressionMotion(expression) as BlendTree);
+
+            Assert.That(resultTree, Is.Not.Null);
+            Assert.That(resultTree, Is.Not.SameAs(tree));
+            Assert.That(resultTree.name, Is.EqualTo(tree.name));
+            Assert.That(resultTree.blendType, Is.EqualTo(BlendTreeType.Simple1D));
+            Assert.That(resultTree.blendParameter, Is.EqualTo("FecTestBlend"));
+            Assert.That(resultTree.useAutomaticThresholds, Is.False);
+            Assert.That(resultTree.children.Select(child => child.threshold), Is.EqualTo(new[] { 0f, 0.5f, 1f }));
+            Assert.That(resultTree.children.Select(child => child.timeScale), Is.EqualTo(new[] { 2f, 1f, 1f }));
+
+            var resultSubtree = Track(resultTree.children[1].motion as BlendTree);
+            Assert.That(resultSubtree, Is.Not.Null);
+            Assert.That(resultSubtree, Is.Not.SameAs(subtree));
+            Assert.That(resultSubtree.name, Is.EqualTo(subtree.name));
+            Assert.That(resultSubtree.blendType, Is.EqualTo(BlendTreeType.SimpleDirectional2D));
+            Assert.That(resultSubtree.blendParameter, Is.EqualTo("FecTestBlendX"));
+            Assert.That(resultSubtree.blendParameterY, Is.EqualTo("FecTestBlendY"));
+            Assert.That(resultSubtree.children.Select(child => child.position), Is.EqualTo(new[] { new Vector2(0f, 1f), new Vector2(1f, 0f) }));
+
+            var resultZeroLeaf = (AnimationClip)Track(resultTree.children[0].motion);
+            var resultNestedZeroLeaf = (AnimationClip)Track(resultSubtree.children[0].motion);
+            Assert.That(resultZeroLeaf.name, Is.EqualTo(zeroLeaf.name));
+            Assert.That(GetBlendShapeValues(resultZeroLeaf), Is.EquivalentTo(new Dictionary<string, float> { { "Body:Y", 100f } }));
+            Assert.That(GetBlendShapeValues(resultNestedZeroLeaf), Is.EquivalentTo(new Dictionary<string, float> { { "Body:Y", 50f } }));
+            Assert.That(resultTree.children[2].motion, Is.SameAs(leafWithoutX));
+            Assert.That(resultSubtree.children[1].motion, Is.SameAs(leafWithoutX));
+
+            Assert.That(tree.children.Select(child => child.motion), Is.EqualTo(new Motion[] { zeroLeaf, subtree, leafWithoutX }));
+            Assert.That(subtree.children.Select(child => child.motion), Is.EqualTo(new Motion[] { nestedZeroLeaf, leafWithoutX }));
+            Assert.That(GetBlendShapeValues(zeroLeaf).Keys, Is.EquivalentTo(new[] { "Body:X", "Body:Y" }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_BlendTree_KeepsShapeInEveryClipWhenAnyClipSetsItToNonZero()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var zeroLeaf = CreateClip("Zero Leaf", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(0f)));
+            var nestedNonZeroLeaf = CreateClip("Nested Non-zero Leaf", ("Body", "X", Constant(100f)));
+            var subtree = Create1DTree("Expression Subtree", nestedNonZeroLeaf);
+            var tree = Create1DTree("Expression Tree", zeroLeaf, subtree);
+            var expression = Expression(tree);
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            var resultTree = (BlendTree)Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).GetExpressionMotion(expression));
+
+            Assert.That(resultTree, Is.Not.SameAs(tree), "The test needs a tree from which another shape is removed.");
+            Assert.That(GetBlendShapeValues((AnimationClip)Track(resultTree.children[0].motion)), Is.EquivalentTo(new Dictionary<string, float> { { "Body:X", 0f } }));
+            Assert.That(resultTree.children[1].motion, Is.SameAs(subtree));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_SameClipInDifferentMotions_IsJudgedPerMotion()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var sharedLeaf = CreateClip("Shared Leaf", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(100f)));
+            var treeWithNonZeroX = Create1DTree("Tree With Non-zero X", sharedLeaf, CreateClip("Non-zero Leaf", ("Body", "X", Constant(100f))));
+            var treeWithoutX = Create1DTree("Tree Without X", sharedLeaf, CreateClip("Leaf Without X", ("Body", "Y", Constant(50f))));
+            var keptExpression = Expression(treeWithNonZeroX);
+            var clipExpression = Expression(sharedLeaf);
+            var removedExpression = Expression(treeWithoutX);
+            SetGroupFacialExpressions(avatar.Fec, keptExpression, clipExpression, removedExpression);
+
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+            var clipResult = (AnimationClip)Track(buildMotions.GetExpressionMotion(clipExpression));
+            var removedTreeResult = (BlendTree)Track(buildMotions.GetExpressionMotion(removedExpression));
+
+            Assert.That(buildMotions.GetExpressionMotion(keptExpression), Is.SameAs(treeWithNonZeroX));
+            Assert.That(GetBlendShapeValues(clipResult), Is.EquivalentTo(new Dictionary<string, float> { { "Body:Y", 100f } }));
+            Assert.That(GetBlendShapeValues((AnimationClip)Track(removedTreeResult.children[0].motion)), Is.EquivalentTo(new Dictionary<string, float> { { "Body:Y", 100f } }));
+            Assert.That(GetBlendShapeValues(sharedLeaf).Keys, Is.EquivalentTo(new[] { "Body:X", "Body:Y" }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_UserDefaultBlendTree_RemovesOnlyShapesThatAreZeroInEveryClip()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var zeroLeaf = CreateClip("Default Zero Leaf", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(0f)));
+            var nonZeroLeaf = CreateClip("Default Non-zero Leaf", ("Body", "X", Constant(100f)));
+            var userDefault = Create1DTree("User Default Tree", zeroLeaf, nonZeroLeaf);
+            avatar.Fec.defaultFacialExpressionMotion = userDefault;
+
+            var defaultTree = (BlendTree)Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).DefaultMotion);
+
+            Assert.That(defaultTree, Is.Not.SameAs(userDefault));
+            Assert.That(GetBlendShapeValues((AnimationClip)Track(defaultTree.children[0].motion)), Is.EquivalentTo(new Dictionary<string, float> { { "Body:X", 0f } }));
+            Assert.That(defaultTree.children[1].motion, Is.SameAs(nonZeroLeaf));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_ExpressionAndDefaultShareClip_ExpressionGetsNoResetCurvesAndOwnCopy()
+        {
+            var avatar = CreateAvatar();
+            AddRenderer(avatar.Root, "Body", ("X", 30f), ("Y", 0f), ("Z", 0f));
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var shared = CreateClip("Shared", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(100f)));
+            avatar.Fec.defaultFacialExpressionMotion = shared;
+            var sharedExpression = Expression(shared);
+            SetGroupFacialExpressions(avatar.Fec, sharedExpression, Expression(CreateClip("Other", ("Body", "Z", Constant(100f)))));
+
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+            var expressionMotion = (AnimationClip)Track(buildMotions.GetExpressionMotion(sharedExpression));
+            var defaultMotion = (AnimationClip)Track(buildMotions.DefaultMotion);
+
+            Assert.That(GetBlendShapeValues(expressionMotion), Is.EquivalentTo(new Dictionary<string, float> { { "Body:Y", 100f } }));
+            Assert.That(GetBlendShapeValues(defaultMotion), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:Y", 100f },
+                { "Body:Z", 0f },
+            }));
+            Assert.That(expressionMotion, Is.Not.SameAs(defaultMotion));
+            Assert.That(expressionMotion, Is.Not.SameAs(shared));
+            Assert.That(GetBlendShapeValues(shared).Keys, Is.EquivalentTo(new[] { "Body:X", "Body:Y" }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_ExpressionWithDirectBlendTree_KeepsOriginalAndWarnsWithoutCounting()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var directTree = CreateDirectTree("Direct Tree",
+                CreateClip("Direct Leaf 1", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(100f))),
+                CreateClip("Direct Leaf 2", ("Body", "X", Constant(0f)), ("Body", "Z", Constant(100f))));
+            var directExpression = Expression(directTree);
+            var clipExpression = Expression(CreateClip("Clip", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(100f))));
+            SetGroupFacialExpressions(avatar.Fec, directExpression, clipExpression);
+
+            FacialExpressionBuildMotions buildMotions = null;
+            var logs = CaptureFacialExpressionControllerLogs(() => buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec));
+            Track(buildMotions.GetExpressionMotion(clipExpression));
+
+            Assert.That(buildMotions.GetExpressionMotion(directExpression), Is.SameAs(directTree));
+            Assert.That(logs, Is.EqualTo(new[]
+            {
+                (LogType.Warning, "[FacialExpressionController] The motion contains a Direct BlendTree, so zero-value blend shape curves were not removed from it: Direct Tree"),
+                (LogType.Log, "[FacialExpressionController] Removed zero-value blend shape curves. Curves: 1, Clips: 1."),
+            }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_BlendTreeWithNestedDirectBlendTree_KeepsOriginalAndWarns()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var nestedDirectTree = CreateDirectTree("Nested Direct Tree", CreateClip("Direct Leaf", ("Body", "X", Constant(0f))));
+            var tree = Create1DTree("Tree With Nested Direct Tree", CreateClip("Leaf", ("Body", "X", Constant(0f))), nestedDirectTree);
+            var expression = Expression(tree);
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            FacialExpressionBuildMotions buildMotions = null;
+            var logs = CaptureFacialExpressionControllerLogs(() => buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec));
+
+            Assert.That(buildMotions.GetExpressionMotion(expression), Is.SameAs(tree));
+            Assert.That(logs, Is.EqualTo(new[]
+            {
+                (LogType.Warning, "[FacialExpressionController] The motion contains a Direct BlendTree, so zero-value blend shape curves were not removed from it: Tree With Nested Direct Tree"),
+            }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_UserDefaultDirectBlendTree_KeepsOriginalAndWarns()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var userDefault = CreateDirectTree("User Default Direct Tree",
+                CreateClip("Default Leaf 1", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(50f))),
+                CreateClip("Default Leaf 2", ("Body", "X", Constant(0f)), ("Body", "Z", Constant(50f))));
+            avatar.Fec.defaultFacialExpressionMotion = userDefault;
+
+            FacialExpressionBuildMotions buildMotions = null;
+            var logs = CaptureFacialExpressionControllerLogs(() => buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec));
+
+            Assert.That(buildMotions.DefaultMotion, Is.SameAs(userDefault));
+            Assert.That(logs, Is.EqualTo(new[]
+            {
+                (LogType.Warning, "[FacialExpressionController] The motion contains a Direct BlendTree, so zero-value blend shape curves were not removed from it: User Default Direct Tree"),
+            }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_DirectBlendTreeUsedAsDefaultAndExpression_WarnsOnce()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var directTree = CreateDirectTree("Shared Direct Tree", CreateClip("Direct Leaf", ("Body", "X", Constant(0f))));
+            avatar.Fec.defaultFacialExpressionMotion = directTree;
+            var expression = Expression(directTree);
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            FacialExpressionBuildMotions buildMotions = null;
+            var logs = CaptureFacialExpressionControllerLogs(() => buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec));
+
+            Assert.That(buildMotions.GetExpressionMotion(expression), Is.SameAs(directTree));
+            Assert.That(buildMotions.DefaultMotion, Is.SameAs(directTree));
+            Assert.That(logs, Is.EqualTo(new[]
+            {
+                (LogType.Warning, "[FacialExpressionController] The motion contains a Direct BlendTree, so zero-value blend shape curves were not removed from it: Shared Direct Tree"),
+            }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_DirectBlendTreeWithoutRemovableCurves_DoesNotWarn()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var userDefault = CreateDirectTree("User Default Direct Tree", CreateClip("Default Leaf", ("Body", "Y", Constant(50f))));
+            avatar.Fec.defaultFacialExpressionMotion = userDefault;
+            var expressionTree = CreateDirectTree("Expression Direct Tree",
+                CreateClip("Zero Leaf", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(0f))),
+                CreateClip("Non-zero Leaf", ("Body", "X", Constant(100f))));
+            var expression = Expression(expressionTree);
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            FacialExpressionBuildMotions buildMotions = null;
+            var logs = CaptureFacialExpressionControllerLogs(() => buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec));
+
+            Assert.That(buildMotions.GetExpressionMotion(expression), Is.SameAs(expressionTree));
+            Assert.That(buildMotions.DefaultMotion, Is.SameAs(userDefault));
+            Assert.That(logs, Is.Empty);
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_MotionWithoutZeroCurves_KeepsOriginalReference()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var clip = CreateClip("Expression", ("Body", "X", Constant(100f)), ("Body", "FromZero", AnimationCurve.Linear(0f, 0f, 1f, 100f)));
+            clip.SetCurve("Body", typeof(Transform), "localPosition.x", Constant(0f));
+            var tree = CreateTemporary(new BlendTree
+            {
+                name = "Expression Tree",
+                blendType = BlendTreeType.Simple1D,
+                blendParameter = "FecTestBlend",
+                useAutomaticThresholds = false,
+            });
+            tree.AddChild(clip, 0f);
+            tree.AddChild(CreateClip("Leaf", ("Body", "Y", Constant(50f))), 1f);
+            var clipExpression = Expression(clip);
+            var treeExpression = Expression(tree);
+            SetGroupFacialExpressions(avatar.Fec, clipExpression, treeExpression);
+
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+
+            Assert.That(buildMotions.GetExpressionMotion(clipExpression), Is.SameAs(clip));
+            Assert.That(buildMotions.GetExpressionMotion(treeExpression), Is.SameAs(tree));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_SourceAssets_AreNotModified()
+        {
+            var folderPath = CreateTemporaryAssetFolder();
+            var expressionClip = SaveAsset(CreateClip("Expression Clip", ("Body", "X", Constant(0f)), ("Body", "Z", Constant(100f))), $"{folderPath}/ExpressionClip.anim");
+            var leaf = SaveAsset(CreateClip("Expression Leaf", ("Body", "X", Constant(0f)), ("Body", "Z", Constant(50f))), $"{folderPath}/ExpressionLeaf.anim");
+            var tree = new BlendTree
+            {
+                name = "Expression Tree",
+                blendType = BlendTreeType.Simple1D,
+                blendParameter = "FecTestBlend",
+                useAutomaticThresholds = false,
+            };
+            tree.AddChild(leaf, 0f);
+            tree = SaveAsset(tree, $"{folderPath}/ExpressionTree.asset");
+            var userDefault = SaveAsset(CreateClip("User Default", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(50f))), $"{folderPath}/UserDefault.anim");
+            var sources = new Motion[] { expressionClip, leaf, tree, userDefault };
+            var before = sources.Select(SnapshotMotion).ToList();
+
+            var avatar = CreateAvatar();
+            AddRenderer(avatar.Root, "Body", ("X", 30f), ("Y", 0f), ("Z", 0f));
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            avatar.Fec.defaultFacialExpressionMotion = userDefault;
+            var clipExpression = Expression(expressionClip);
+            var treeExpression = Expression(tree);
+            SetGroupFacialExpressions(avatar.Fec, clipExpression, treeExpression);
+
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+            var clipResult = (AnimationClip)Track(buildMotions.GetExpressionMotion(clipExpression));
+            var treeResult = (BlendTree)Track(buildMotions.GetExpressionMotion(treeExpression));
+            Track(treeResult.children.Select(child => child.motion));
+            var defaultMotion = (AnimationClip)Track(buildMotions.DefaultMotion);
+
+            Assert.That(GetBlendShapeValues(clipResult).Keys, Is.EquivalentTo(new[] { "Body:Z" }), "The test needs expression motions whose curves are removed.");
+            Assert.That(GetBlendShapeValues((AnimationClip)treeResult.children[0].motion).Keys, Is.EquivalentTo(new[] { "Body:Z" }));
+            Assert.That(GetBlendShapeValues(defaultMotion), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:Y", 50f },
+                { "Body:Z", 0f },
+            }));
+
+            Assert.That(sources.Select(SnapshotMotion), Is.EqualTo(before));
+            foreach (var source in sources)
+            {
+                Assert.That(EditorUtility.IsDirty(source), Is.False, source.name);
+            }
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_OnlyKeptZeroCurvesAreReset()
+        {
+            var avatar = CreateAvatar();
+            AddRenderer(avatar.Root, "Body", ("X", 30f), ("Y", 20f));
+            var removed = Expression(CreateClip("Removed", ("Body", "X", Constant(0f))), ZeroCurveRemovalMode.Remove);
+            var kept = Expression(CreateClip("Kept", ("Body", "Y", Constant(0f))), ZeroCurveRemovalMode.Keep);
+            SetGroupFacialExpressions(avatar.Fec, removed, kept);
+
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+            Track(buildMotions.GetExpressionMotion(removed));
+            var defaultMotion = (AnimationClip)Track(buildMotions.DefaultMotion);
+
+            Assert.That(defaultMotion.name, Is.EqualTo("Default Facial Expression (Reset)"));
+            Assert.That(GetBlendShapeValues(defaultMotion), Is.EquivalentTo(new Dictionary<string, float> { { "Body:Y", 20f } }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_WhenOnlyRemovedCurvesDifferFromScene_ReturnsNullDefaultMotion()
+        {
+            var avatar = CreateAvatar();
+            AddRenderer(avatar.Root, "Body", ("X", 30f));
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var expression = Expression(CreateClip("Removed", ("Body", "X", Constant(0f))));
+            SetGroupFacialExpressions(avatar.Fec, expression);
+
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+            Track(buildMotions.GetExpressionMotion(expression));
+
+            Assert.That(buildMotions.DefaultMotion, Is.Null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ApplyLayer_ExpressionStatesUseMotionsFromBuildMotions(bool removeZeroBlendShapeCurves)
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = removeZeroBlendShapeCurves;
+            var gestureClip = CreateClip("Gesture", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(100f)));
+            var menuClip = CreateClip("Menu", ("Body", "X", Constant(0f)), ("Body", "Z", Constant(100f)));
+            var preset = CreateTemporary<FacialExpressionGesturePreset>();
+            preset.fist = Expression(gestureClip);
+            avatar.Fec.facialExpressionGesturePresets = new List<FacialExpressionGesturePreset> { preset };
+            var menuExpression = Expression(menuClip);
+            SetGroupFacialExpressions(avatar.Fec, menuExpression);
+
+            var buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec);
+            var expectedGestureMotion = Track(buildMotions.GetExpressionMotion(preset.fist));
+            var expectedMenuMotion = Track(buildMotions.GetExpressionMotion(menuExpression));
+            var stateMotions = BuildApplyLayerStateMotions(avatar.Fec, buildMotions);
+
+            Assert.That(ReferenceEquals(expectedGestureMotion, gestureClip), Is.EqualTo(!removeZeroBlendShapeCurves));
+            Assert.That(ReferenceEquals(expectedMenuMotion, menuClip), Is.EqualTo(!removeZeroBlendShapeCurves));
+            Assert.That(stateMotions.Count(motion => motion == expectedGestureMotion), Is.EqualTo(4), "Left Gesture, Left Gesture (Fixed), Right Gesture and Right Gesture (Fixed)");
+            Assert.That(stateMotions.Count(motion => motion == expectedMenuMotion), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_LogsRemovedCurveAndClipCountsInOneLine()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            avatar.Fec.defaultFacialExpressionMotion = CreateClip("User Default", ("Body", "Y", Constant(0f)), ("Body", "W", Constant(10f)));
+            var twoZeros = CreateClip("Two Zeros", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(0f)), ("Body", "Z", Constant(100f)));
+            var oneZero = CreateClip("One Zero", ("Body", "X", Constant(0f)), ("Body", "Z", Constant(50f)));
+            var expressions = new[] { Expression(twoZeros), Expression(oneZero), Expression(twoZeros) };
+            SetGroupFacialExpressions(avatar.Fec, expressions);
+
+            FacialExpressionBuildMotions buildMotions = null;
+            var logs = CaptureFacialExpressionControllerLogs(() => buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec));
+            Track(expressions.Select(buildMotions.GetExpressionMotion));
+            Track(buildMotions.DefaultMotion);
+
+            Assert.That(logs, Is.EqualTo(new[] { (LogType.Log, "[FacialExpressionController] Removed zero-value blend shape curves. Curves: 4, Clips: 3.") }));
+        }
+
+        [Test]
+        public void ZeroCurveRemoval_SameClipRemovedInSeveralMotions_IsCountedOnce()
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = true;
+            var shared = CreateClip("Shared", ("Body", "X", Constant(0f)), ("Body", "Y", Constant(100f)));
+            avatar.Fec.defaultFacialExpressionMotion = shared;
+            var tree = Create1DTree("Expression Tree", shared, CreateClip("Leaf", ("Body", "Y", Constant(50f))));
+            var clipExpression = Expression(shared);
+            var treeExpression = Expression(tree);
+            SetGroupFacialExpressions(avatar.Fec, clipExpression, treeExpression);
+
+            FacialExpressionBuildMotions buildMotions = null;
+            var logs = CaptureFacialExpressionControllerLogs(() => buildMotions = FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec));
+            Track(buildMotions.GetExpressionMotion(clipExpression));
+            Track(((BlendTree)Track(buildMotions.GetExpressionMotion(treeExpression))).children.Select(child => child.motion));
+            Track(buildMotions.DefaultMotion);
+
+            Assert.That(logs, Is.EqualTo(new[] { (LogType.Log, "[FacialExpressionController] Removed zero-value blend shape curves. Curves: 1, Clips: 1.") }));
+        }
+
+        [TestCase(true, 100f)]
+        [TestCase(false, 0f)]
+        public void ZeroCurveRemoval_NothingRemoved_DoesNotLog(bool removeZeroBlendShapeCurves, float value)
+        {
+            var avatar = CreateAvatar();
+            avatar.Fec.removeZeroBlendShapeCurves = removeZeroBlendShapeCurves;
+            SetGroupExpressions(avatar.Fec, CreateClip("Expression", ("Body", "X", Constant(value))));
+
+            var logs = CaptureFacialExpressionControllerLogs(() => FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec));
+
+            Assert.That(logs, Is.Empty);
+        }
+
         private sealed class TestAvatar
         {
             public GameObject Root;
@@ -655,6 +1276,91 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
                 .Select((motion, index) => new FacialExpression { facialExpressionName = $"Expression {index + 1}", motion = motion })
                 .ToList();
             fec.facialExpressionGroups = new List<FacialExpressionGroup> { group };
+        }
+
+        private void SetGroupFacialExpressions(FacialExpressionController fec, params FacialExpression[] facialExpressions)
+        {
+            var group = CreateTemporary<FacialExpressionGroup>();
+            group.facialExpressions = facialExpressions.ToList();
+            fec.facialExpressionGroups = new List<FacialExpressionGroup> { group };
+        }
+
+        private static FacialExpression Expression(Motion motion, ZeroCurveRemovalMode zeroCurveRemoval = ZeroCurveRemovalMode.UseControllerSetting)
+        {
+            return new FacialExpression { motion = motion, zeroCurveRemoval = zeroCurveRemoval };
+        }
+
+        private BlendTree Create1DTree(string name, params Motion[] children)
+        {
+            var tree = CreateTemporary(new BlendTree
+            {
+                name = name,
+                blendType = BlendTreeType.Simple1D,
+                blendParameter = "FecTestBlend",
+                useAutomaticThresholds = false,
+            });
+            for (var i = 0; i < children.Length; i++)
+            {
+                tree.AddChild(children[i], i);
+            }
+
+            return tree;
+        }
+
+        private BlendTree CreateDirectTree(string name, params Motion[] children)
+        {
+            var tree = CreateTemporary(new BlendTree
+            {
+                name = name,
+                blendType = BlendTreeType.Direct,
+            });
+            foreach (var child in children)
+            {
+                tree.AddChild(child);
+            }
+
+            return tree;
+        }
+
+        private List<Motion> BuildApplyLayerStateMotions(FacialExpressionController fec, FacialExpressionBuildMotions buildMotions)
+        {
+            var blank = Track(new AnimationClip { name = "blank" });
+            var controller = Track(new AnimatorController { name = "FecBuildMotionsTestController" });
+            controller.AddLayer(new ApplyFacialExpressionLayerBuilder(blank, fec, buildMotions).Build());
+            Track(EditorUtility.CollectDependencies(new Object[] { controller }));
+            return CollectStates(controller.layers.Single().stateMachine).Select(state => state.motion).ToList();
+        }
+
+        private static IEnumerable<AnimatorState> CollectStates(AnimatorStateMachine stateMachine)
+        {
+            return stateMachine.states
+                .Select(child => child.state)
+                .Concat(stateMachine.stateMachines.SelectMany(child => CollectStates(child.stateMachine)));
+        }
+
+        private static List<(LogType type, string message)> CaptureFacialExpressionControllerLogs(System.Action action)
+        {
+            var messages = new List<(LogType type, string message)>();
+
+            void OnLogMessageReceived(string condition, string stackTrace, LogType type)
+            {
+                if ((type == LogType.Log || type == LogType.Warning) && condition.StartsWith("[FacialExpressionController]", System.StringComparison.Ordinal))
+                {
+                    messages.Add((type, condition));
+                }
+            }
+
+            Application.logMessageReceived += OnLogMessageReceived;
+            try
+            {
+                action();
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLogMessageReceived;
+            }
+
+            return messages;
         }
 
         private AnimatorControllerLayer BuildDefaultLayer(FacialExpressionController fec, Motion defaultMotion)
@@ -727,6 +1433,13 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
         private static AnimationCurve Constant(float value)
         {
             return AnimationCurve.Constant(0f, 1f, value);
+        }
+
+        private static List<string> GetCurveKeys(AnimationClip clip)
+        {
+            return AnimationUtility.GetCurveBindings(clip)
+                .Select(binding => $"{binding.path}|{binding.type.Name}|{binding.propertyName}")
+                .ToList();
         }
 
         private static Dictionary<string, float> GetBlendShapeValues(AnimationClip clip)

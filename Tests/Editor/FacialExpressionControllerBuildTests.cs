@@ -201,6 +201,54 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
             Assert.That(File.ReadAllText(userDefaultPath), Is.EqualTo(fileBefore));
         }
 
+        [Test]
+        public void Build_WithZeroCurveRemoval_ExpressionStatesUseMotionsWithoutZeroCurves()
+        {
+            var avatarRoot = CreateAvatar(out var fec);
+            AddBodyRenderer(avatarRoot);
+            fec.removeZeroBlendShapeCurves = true;
+            var facialExpressions = fec.facialExpressionGroups[0].facialExpressions;
+            facialExpressions[0].motion = CreateTemporaryClip("Removed", ("X", 0f), ("Y", 100f));
+            facialExpressions[1].motion = CreateTemporaryClip("Kept", ("X", 0f), ("Y", 0f));
+            facialExpressions[1].zeroCurveRemoval = ZeroCurveRemovalMode.Keep;
+
+            var logs = new List<string>();
+            void OnLogMessageReceived(string condition, string stackTrace, LogType type)
+            {
+                if (condition.StartsWith("[FacialExpressionController] Removed zero-value blend shape curves", System.StringComparison.Ordinal))
+                {
+                    logs.Add(condition);
+                }
+            }
+
+            Application.logMessageReceived += OnLogMessageReceived;
+            try
+            {
+                ProcessAvatar(avatarRoot);
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLogMessageReceived;
+            }
+
+            var fx = GetFxController(avatarRoot);
+            var mainLayer = fx.layers.Single(layer => layer.name == MainLayerName);
+            var selectedStates = CollectStates(mainLayer.stateMachine)
+                .Where(state => state.name.StartsWith("Selected Facial Expression ("))
+                .ToDictionary(state => state.name);
+
+            Assert.That(GetBlendShapeValues((AnimationClip)selectedStates["Selected Facial Expression (1)"].motion), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:Y", 100f },
+            }));
+            Assert.That(GetBlendShapeValues((AnimationClip)selectedStates["Selected Facial Expression (2)"].motion), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:X", 0f },
+                { "Body:Y", 0f },
+            }));
+            Assert.That(logs, Is.EqualTo(new[] { "[FacialExpressionController] Removed zero-value blend shape curves. Curves: 1, Clips: 1." }));
+        }
+
         private void ProcessAvatar(GameObject avatarRoot)
         {
             _avatarProcessed = true;
@@ -254,6 +302,13 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
 
             _temporaryObjects.Add(clip);
             return clip;
+        }
+
+        private static IEnumerable<AnimatorState> CollectStates(AnimatorStateMachine stateMachine)
+        {
+            return stateMachine.states
+                .Select(child => child.state)
+                .Concat(stateMachine.stateMachines.SelectMany(child => CollectStates(child.stateMachine)));
         }
 
         private static Dictionary<string, float> GetBlendShapeValues(AnimationClip clip)

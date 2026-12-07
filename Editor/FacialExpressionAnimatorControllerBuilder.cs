@@ -21,8 +21,13 @@ namespace MitarashiDango.FacialExpressionController.Editor
         /// ハンドジェスチャー適用対象判定レイヤーの生成
         /// </summary>
         /// <returns>ハンドジェスチャー適用対象判定レイヤー</returns>
-        public AnimatorController CreateMainAnimatorController(GameObject avatarRootObject, FacialExpressionController fec)
+        public AnimatorController CreateMainAnimatorController(GameObject avatarRootObject, FacialExpressionController fec, FacialExpressionBuildMotions buildMotions)
         {
+            if (buildMotions == null)
+            {
+                throw new System.ArgumentNullException(nameof(buildMotions));
+            }
+
             avatarRootObject = avatarRootObject != null ? avatarRootObject : MiscUtil.GetAvatarRoot(fec.transform);
             if (avatarRootObject == null)
             {
@@ -67,7 +72,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             // 表情選択・適用系
             ac.AddLayer(new SelectFacialExpressionModeLayerBuilder(blankClip).Build());
             ac.AddLayer(new SelectFacialExpressionNumberLayerBuilder(blankClip, fec).Build());
-            ac.AddLayer(new ApplyFacialExpressionLayerBuilder(blankClip, fec).Build());
+            ac.AddLayer(new ApplyFacialExpressionLayerBuilder(blankClip, fec, buildMotions).Build());
 
             return ac;
         }
@@ -112,7 +117,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
                 parameters = parameters.CreateAnimatorControllerParameters()
             };
 
-            // デフォルト表情レイヤーの構築
+            // デフォルトの表情レイヤーの構築
             ac.AddLayer(new DefaultFacialExpressionLayerBuilder(blankClip, fec, buildMotions.DefaultMotion, waitClipTargetPath).Build());
 
             return ac;
