@@ -46,13 +46,23 @@ namespace MitarashiDango.FacialExpressionController.Editor.Builders
                 frameRate = 60,
             };
 
+            AddWaitCurve(clip, duration);
+
+            return clip;
+        }
+
+        protected void AddWaitCurve(AnimationClip clip, float duration)
+        {
+            if (string.IsNullOrEmpty(_waitClipTargetPath))
+            {
+                throw new InvalidOperationException("Wait clip target path is required to create wait clips.");
+            }
+
             clip.SetCurve(
                 _waitClipTargetPath,
                 typeof(Transform),
                 "localPosition.x",
                 AnimationCurve.Constant(0, Mathf.Max(0, duration), 0));
-
-            return clip;
         }
 
         protected VRCAvatarParameterDriver CreateVRCAvatarParameterLocalSetDriver(Parameter parameter, float value)

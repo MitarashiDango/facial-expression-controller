@@ -54,8 +54,10 @@ namespace MitarashiDango.FacialExpressionController.Editor
 
             WarnInvalidDefaultGesturePresetNumbers(fec);
 
+            var buildMotions = FacialExpressionBuildMotions.Create(ctx.AvatarRootObject, fec);
+
             CreateMAParameters(fec);
-            CreateAnimatorControllerProcess(ctx, fec);
+            CreateAnimatorControllerProcess(ctx, fec, buildMotions);
             SetupContactReceiver(fec);
 
             var fecMenus = ctx.AvatarRootObject.GetComponentsInChildren<FacialExpressionMenuRoot>(true);
@@ -219,13 +221,13 @@ namespace MitarashiDango.FacialExpressionController.Editor
             Debug.LogWarning($"[FacialExpressionController] The default {handLabel} gesture preset number is invalid. Value: {presetNumber}, Resolved: {resolvedPresetNumber}.");
         }
 
-        private void CreateAnimatorControllerProcess(BuildContext ctx, FacialExpressionController fec)
+        private void CreateAnimatorControllerProcess(BuildContext ctx, FacialExpressionController fec, FacialExpressionBuildMotions buildMotions)
         {
             CreateMainAnimatorController(ctx, fec);
 
-            if (fec.defaultFacialExpressionMotion != null || fec.generateDefaultFacialExpressionAnimation)
+            if (buildMotions.DefaultMotion != null)
             {
-                CreateDefaultFacialExpressionAnimatorController(ctx, fec);
+                CreateDefaultFacialExpressionAnimatorController(ctx, fec, buildMotions);
             }
         }
 
@@ -251,10 +253,10 @@ namespace MitarashiDango.FacialExpressionController.Editor
             mergeAnimator.matchAvatarWriteDefaults = matchAvatarWriteDefaults;
         }
 
-        private void CreateDefaultFacialExpressionAnimatorController(BuildContext ctx, FacialExpressionController fec)
+        private void CreateDefaultFacialExpressionAnimatorController(BuildContext ctx, FacialExpressionController fec, FacialExpressionBuildMotions buildMotions)
         {
             var builder = new FacialExpressionAnimatorControllerBuilder();
-            var ac = builder.CreateDefaultFacialExpressionAnimatorController(ctx, fec);
+            var ac = builder.CreateDefaultFacialExpressionAnimatorController(ctx, fec, buildMotions);
 
             var mergeAnimator = fec.gameObject.AddComponent<ModularAvatarMergeAnimator>();
             mergeAnimator.animator = ac;

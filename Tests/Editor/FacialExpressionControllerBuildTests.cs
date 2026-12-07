@@ -1,8 +1,11 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using nadena.dev.modular_avatar.core;
 using nadena.dev.ndmf;
 using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
 using VRC.SDK3.Avatars.ScriptableObjects;
@@ -11,7 +14,11 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
 {
     public sealed class FacialExpressionControllerBuildTests
     {
+        private const string MainLayerName = "FEC_APPLY_FACIAL_EXPRESSION";
+        private const string DefaultLayerName = "FEC_DEFAULT_FACIAL_EXPRESSION";
+
         private readonly List<Object> _temporaryObjects = new List<Object>();
+        private readonly List<string> _assetPaths = new List<string>();
         private bool _avatarProcessed;
 
         [TearDown]
@@ -19,13 +26,21 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
         {
             for (var i = _temporaryObjects.Count - 1; i >= 0; i--)
             {
-                if (_temporaryObjects[i] != null)
+                // ビルドが一時アセットとして保存したメッシュやクリップは DestroyImmediate で破棄できないため、AvatarProcessor.CleanTemporaryAssets() に任せる
+                if (_temporaryObjects[i] != null && !EditorUtility.IsPersistent(_temporaryObjects[i]))
                 {
                     Object.DestroyImmediate(_temporaryObjects[i]);
                 }
             }
 
             _temporaryObjects.Clear();
+
+            for (var i = _assetPaths.Count - 1; i >= 0; i--)
+            {
+                AssetDatabase.DeleteAsset(_assetPaths[i]);
+            }
+
+            _assetPaths.Clear();
 
             if (_avatarProcessed)
             {
@@ -92,6 +107,171 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
                 .Select(pair => $"{pair.Key}: expected {pair.Value}, actual {actual[pair.Key]}")
                 .ToList();
             Assert.That(mismatches, Is.Empty);
+        }
+
+        [Test]
+        public void Build_WithoutDefaultSettings_AddsDefaultFacialExpressionLayerWithReleasingState()
+        {
+            var avatarRoot = CreateAvatar(out var fec);
+            AddBodyRenderer(avatarRoot);
+            fec.facialExpressionGroups[0].facialExpressions[0].motion = CreateTemporaryClip("Expression A", ("X", 100f));
+            fec.facialExpressionGroups[0].facialExpressions[1].motion = CreateTemporaryClip("Expression B", ("Y", 100f));
+
+            ProcessAvatar(avatarRoot);
+
+            var fx = GetFxController(avatarRoot);
+            Assert.That(fx.layers.Select(layer => layer.name), Does.Contain(MainLayerName));
+
+            var defaultLayers = fx.layers.Where(layer => layer.name == DefaultLayerName).ToList();
+            Assert.That(defaultLayers.Count, Is.EqualTo(1));
+
+            var states = defaultLayers[0].stateMachine.states
+                .Select(child => child.state)
+                .ToDictionary(state => state.name);
+            Assert.That(states.Keys, Is.EquivalentTo(new[] { "Initial State", "Default Face Inactive", "Default Face Active", "Default Face Releasing" }));
+
+            var active = states["Default Face Active"];
+            var releasing = states["Default Face Releasing"];
+            var inactive = states["Default Face Inactive"];
+            Assert.That(active.transitions.Select(transition => transition.destinationState), Is.EqualTo(new[] { releasing }));
+            Assert.That(releasing.transitions.Select(transition => transition.destinationState), Is.EquivalentTo(new[] { active, inactive }));
+            Assert.That(releasing.transitions.Single(transition => transition.destinationState == inactive).hasExitTime, Is.True);
+
+            var activeClip = active.motion as AnimationClip;
+            Assert.That(activeClip, Is.Not.Null);
+            Assert.That(GetBlendShapeValues(activeClip), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:X", 30f },
+                { "Body:Y", 0f },
+            }));
+        }
+
+        [Test]
+        public void Build_WithoutDefaultSettingsOrResetTargets_DoesNotAddDefaultFacialExpressionLayer()
+        {
+            var avatarRoot = CreateAvatar(out var fec);
+            AddBodyRenderer(avatarRoot);
+            fec.facialExpressionGroups[0].facialExpressions[0].motion = CreateTemporaryClip("Same As Scene", ("X", 30f), ("Y", 0f));
+
+            ProcessAvatar(avatarRoot);
+
+            var fx = GetFxController(avatarRoot);
+            Assert.That(fx.layers.Select(layer => layer.name), Does.Contain(MainLayerName));
+            Assert.That(fx.layers.Select(layer => layer.name), Does.Not.Contain(DefaultLayerName));
+        }
+
+        [Test]
+        public void Build_UserDefaultMotionAsset_IsNotModified()
+        {
+            var folderPath = CreateTemporaryAssetFolder();
+            var userDefaultPath = $"{folderPath}/UserDefault.anim";
+            var userDefault = new AnimationClip { name = "User Default" };
+            userDefault.SetCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.X", AnimationCurve.Constant(0f, 1f, 50f));
+            AssetDatabase.CreateAsset(userDefault, userDefaultPath);
+            AssetDatabase.SaveAssets();
+            userDefault = AssetDatabase.LoadAssetAtPath<AnimationClip>(userDefaultPath);
+            var fileBefore = File.ReadAllText(userDefaultPath);
+
+            var avatarRoot = CreateAvatar(out var fec);
+            AddBodyRenderer(avatarRoot);
+            fec.defaultFacialExpressionMotion = userDefault;
+            fec.facialExpressionGroups[0].facialExpressions[0].motion = CreateTemporaryClip("Expression B", ("Y", 100f));
+
+            ProcessAvatar(avatarRoot);
+
+            var fx = GetFxController(avatarRoot);
+            var defaultLayer = fx.layers.Single(layer => layer.name == DefaultLayerName);
+            var activeClip = defaultLayer.stateMachine.states
+                .Select(child => child.state)
+                .Single(state => state.name == "Default Face Active")
+                .motion as AnimationClip;
+            Assert.That(activeClip, Is.Not.Null);
+            Assert.That(GetBlendShapeValues(activeClip), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:X", 50f },
+                { "Body:Y", 0f },
+            }));
+
+            Assert.That(GetBlendShapeValues(userDefault), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:X", 50f },
+            }));
+            Assert.That(EditorUtility.IsDirty(userDefault), Is.False);
+            AssetDatabase.SaveAssets();
+            Assert.That(File.ReadAllText(userDefaultPath), Is.EqualTo(fileBefore));
+        }
+
+        private void ProcessAvatar(GameObject avatarRoot)
+        {
+            _avatarProcessed = true;
+            var errors = ErrorReport.CaptureErrors(() => AvatarProcessor.ProcessAvatar(avatarRoot));
+
+            Assert.That(
+                errors.Where(error => error.TheError.Severity >= ErrorSeverity.Error)
+                    .Select(error => error.TheError.ToMessage()),
+                Is.Empty);
+        }
+
+        private static AnimatorController GetFxController(GameObject avatarRoot)
+        {
+            var descriptor = avatarRoot.GetComponent<VRCAvatarDescriptor>();
+            var fx = descriptor.baseAnimationLayers
+                .Single(layer => layer.type == VRCAvatarDescriptor.AnimLayerType.FX)
+                .animatorController as AnimatorController;
+            Assert.That(fx, Is.Not.Null, "FX animator controller was not generated.");
+            return fx;
+        }
+
+        private void AddBodyRenderer(GameObject avatarRoot)
+        {
+            var bodyObject = new GameObject("Body");
+            bodyObject.transform.SetParent(avatarRoot.transform, false);
+            var body = bodyObject.AddComponent<SkinnedMeshRenderer>();
+
+            var mesh = new Mesh
+            {
+                name = "FecBuildTestMesh",
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                triangles = new[] { 0, 1, 2 },
+            };
+            var deltaVertices = new[] { Vector3.forward, Vector3.forward, Vector3.forward };
+            mesh.AddBlendShapeFrame("X", 100f, deltaVertices, new Vector3[3], new Vector3[3]);
+            mesh.AddBlendShapeFrame("Y", 100f, deltaVertices, new Vector3[3], new Vector3[3]);
+            _temporaryObjects.Add(mesh);
+
+            body.sharedMesh = mesh;
+            body.SetBlendShapeWeight(0, 30f);
+            body.SetBlendShapeWeight(1, 0f);
+        }
+
+        private AnimationClip CreateTemporaryClip(string name, params (string shape, float value)[] curves)
+        {
+            var clip = new AnimationClip { name = name };
+            foreach (var (shape, value) in curves)
+            {
+                clip.SetCurve("Body", typeof(SkinnedMeshRenderer), "blendShape." + shape, AnimationCurve.Constant(0f, 1f, value));
+            }
+
+            _temporaryObjects.Add(clip);
+            return clip;
+        }
+
+        private static Dictionary<string, float> GetBlendShapeValues(AnimationClip clip)
+        {
+            return AnimationUtility.GetCurveBindings(clip)
+                .Where(binding => binding.type == typeof(SkinnedMeshRenderer) && binding.propertyName.StartsWith("blendShape."))
+                .ToDictionary(
+                    binding => $"{binding.path}:{binding.propertyName.Substring("blendShape.".Length)}",
+                    binding => AnimationUtility.GetEditorCurve(clip, binding).Evaluate(0f));
+        }
+
+        private string CreateTemporaryAssetFolder()
+        {
+            var folderGuid = AssetDatabase.CreateFolder("Assets", "FacialExpressionControllerBuildTests_Temp");
+            var folderPath = AssetDatabase.GUIDToAssetPath(folderGuid);
+            Assert.That(folderPath, Is.Not.Empty, "Temporary asset folder could not be created.");
+            _assetPaths.Add(folderPath);
+            return folderPath;
         }
 
         private GameObject CreateAvatar(out FacialExpressionController fec)
