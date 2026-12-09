@@ -9,6 +9,8 @@ namespace MitarashiDango.FacialExpressionController
     [AddComponentMenu("Facial Expression Controller/Facial Expression Controller")]
     public class FacialExpressionController : MonoBehaviour, IEditorOnly
     {
+        public SkinnedMeshRenderer faceRenderer;
+
         /// <summary>
         /// デフォルトの表情をブレンドシェイプから自動生成するかどうか (true: する, false: しない)
         /// </summary>
