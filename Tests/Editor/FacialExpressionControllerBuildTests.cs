@@ -250,6 +250,46 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
             Assert.That(logs, Is.EqualTo(new[] { "[FacialExpressionController] Removed zero-value blend shape curves. Curves: 1, Clips: 1." }));
         }
 
+        [Test]
+        public void Build_GenerateDefaultWithFaceRenderer_DefaultClipUsesBlendShapesOfFaceRenderer()
+        {
+            var avatarRoot = CreateAvatar(out var fec);
+            AddBodyRenderer(avatarRoot);
+            fec.generateDefaultFacialExpressionAnimation = true;
+            fec.faceRenderer = AddFaceRenderer(avatarRoot);
+
+            ProcessAvatar(avatarRoot);
+
+            Assert.That(GetBlendShapeValues(GetDefaultActiveClip(avatarRoot)), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Face:Smile", 40f },
+            }));
+        }
+
+        [Test]
+        public void Build_GenerateDefaultWithFaceRendererOutsideAvatar_WarnsAndContinuesWithoutDefaultFacialExpression()
+        {
+            var avatarRoot = CreateAvatar(out var fec);
+            AddBodyRenderer(avatarRoot);
+            var otherAvatar = new GameObject("Other Avatar");
+            _temporaryObjects.Add(otherAvatar);
+            fec.generateDefaultFacialExpressionAnimation = true;
+            fec.faceRenderer = AddFaceRenderer(otherAvatar);
+            fec.facialExpressionGroups[0].facialExpressions[0].motion = CreateTemporaryClip("Expression A", ("X", 100f));
+
+            var warnings = CaptureFacialExpressionControllerWarnings(() => ProcessAvatar(avatarRoot));
+
+            Assert.That(warnings, Is.EqualTo(new[]
+            {
+                "[FacialExpressionController] Failed to auto-generate facial expression animation: 対象 Skinned Mesh Renderer は選択中アバター配下のものを指定してください。",
+                "[FacialExpressionController] Failed to auto-generate the default facial expression animation. Continuing without a default facial expression: blend shapes that facial expressions change are reset to their values in the scene instead.",
+            }));
+            Assert.That(GetBlendShapeValues(GetDefaultActiveClip(avatarRoot)), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:X", 30f },
+            }));
+        }
+
 #if FEC_VRCSDK_3_10_6_OR_NEWER
         [Test]
         public void Build_WithFaceTrackingWeights_FxStatesKeepBehaviours()
@@ -357,24 +397,52 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
 
         private void AddBodyRenderer(GameObject avatarRoot)
         {
-            var bodyObject = new GameObject("Body");
-            bodyObject.transform.SetParent(avatarRoot.transform, false);
-            var body = bodyObject.AddComponent<SkinnedMeshRenderer>();
+            var body = AddRenderer(avatarRoot, "Body", "FecBuildTestMesh", "X", "Y");
+            body.SetBlendShapeWeight(0, 30f);
+            body.SetBlendShapeWeight(1, 0f);
+        }
+
+        private SkinnedMeshRenderer AddFaceRenderer(GameObject parent)
+        {
+            var face = AddRenderer(parent, "Face", "FecBuildTestFaceMesh", "Smile");
+            face.SetBlendShapeWeight(0, 40f);
+            return face;
+        }
+
+        private SkinnedMeshRenderer AddRenderer(GameObject parent, string objectName, string meshName, params string[] blendShapeNames)
+        {
+            var rendererObject = new GameObject(objectName);
+            rendererObject.transform.SetParent(parent.transform, false);
+            var renderer = rendererObject.AddComponent<SkinnedMeshRenderer>();
 
             var mesh = new Mesh
             {
-                name = "FecBuildTestMesh",
+                name = meshName,
                 vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
                 triangles = new[] { 0, 1, 2 },
             };
             var deltaVertices = new[] { Vector3.forward, Vector3.forward, Vector3.forward };
-            mesh.AddBlendShapeFrame("X", 100f, deltaVertices, new Vector3[3], new Vector3[3]);
-            mesh.AddBlendShapeFrame("Y", 100f, deltaVertices, new Vector3[3], new Vector3[3]);
+            foreach (var blendShapeName in blendShapeNames)
+            {
+                mesh.AddBlendShapeFrame(blendShapeName, 100f, deltaVertices, new Vector3[3], new Vector3[3]);
+            }
+
             _temporaryObjects.Add(mesh);
 
-            body.sharedMesh = mesh;
-            body.SetBlendShapeWeight(0, 30f);
-            body.SetBlendShapeWeight(1, 0f);
+            renderer.sharedMesh = mesh;
+            return renderer;
+        }
+
+        private static AnimationClip GetDefaultActiveClip(GameObject avatarRoot)
+        {
+            var activeClip = GetFxController(avatarRoot).layers
+                .Single(layer => layer.name == DefaultLayerName)
+                .stateMachine.states
+                .Select(child => child.state)
+                .Single(state => state.name == "Default Face Active")
+                .motion as AnimationClip;
+            Assert.That(activeClip, Is.Not.Null);
+            return activeClip;
         }
 
         private AnimationClip CreateTemporaryClip(string name, params (string shape, float value)[] curves)

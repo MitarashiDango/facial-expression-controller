@@ -1327,6 +1327,12 @@ namespace MitarashiDango.FacialExpressionController.Editor
             }
 
             var resolvedRenderer = FaceRendererResolver.Resolve(descriptor, avatarRootObject);
+            if (!ValidateRendererForAvatar(resolvedRenderer, avatarRootObject))
+            {
+                SetModel(avatarRootObject, null);
+                return;
+            }
+
             if (resolvedRenderer == null && descriptor != null)
             {
                 resolvedRenderer = descriptor.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(smr => smr.sharedMesh != null);

@@ -12,7 +12,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
     public class FacialExpressionControllerEditor : UnityEditor.Editor
     {
         private const string MainUxmlPath = "Packages/com.matcha-soft.facial-expression-controller/Editor/UI/Inspectors/FacialExpressionControllerEditor.uxml";
-        private const double DefaultGesturePresetRefreshIntervalSeconds = 0.25d;
+        private const double EditorUpdateRefreshIntervalSeconds = 0.25d;
 
         private VisualElement _defaultFacialExpressionMotionField;
         private VisualElement _defaultMotionZeroCurveRemovalField;
@@ -23,21 +23,23 @@ namespace MitarashiDango.FacialExpressionController.Editor
         private VisualElement _faceTrackingBlendshapesSetsField;
         private VisualElement _defaultLeftGesturePresetField;
         private VisualElement _defaultRightGesturePresetField;
+        private HelpBox _faceRendererWarning;
         private HelpBox _transitionDurationWarning;
         private HelpBox _defaultGesturePresetWarning;
+        private SerializedProperty _faceRendererProp;
         private SerializedProperty _defaultLeftGesturePresetNumberProp;
         private SerializedProperty _defaultRightGesturePresetNumberProp;
         private string _defaultGesturePresetSignature;
-        private double _nextDefaultGesturePresetRefreshTime;
+        private double _nextEditorUpdateRefreshTime;
 
         private void OnEnable()
         {
-            EditorApplication.update += UpdateDefaultGesturePresetFieldsIfNeeded;
+            EditorApplication.update += RefreshOnEditorUpdate;
         }
 
         private void OnDisable()
         {
-            EditorApplication.update -= UpdateDefaultGesturePresetFieldsIfNeeded;
+            EditorApplication.update -= RefreshOnEditorUpdate;
         }
 
         public override VisualElement CreateInspectorGUI()
@@ -63,10 +65,12 @@ namespace MitarashiDango.FacialExpressionController.Editor
             _faceTrackingBlendshapesSetsField = root.Q("face-tracking-blendshapes-sets");
             _defaultLeftGesturePresetField = root.Q("default-left-gesture-preset");
             _defaultRightGesturePresetField = root.Q("default-right-gesture-preset");
+            _faceRendererWarning = root.Q<HelpBox>("face-renderer-warning");
             _transitionDurationWarning = root.Q<HelpBox>("transition-duration-warning");
             _defaultGesturePresetWarning = root.Q<HelpBox>("default-gesture-preset-warning");
 
             // SerializedProperty参照の取得
+            _faceRendererProp = serializedObject.FindProperty("faceRenderer");
             var generateDefaultProp = serializedObject.FindProperty("generateDefaultFacialExpressionAnimation");
             var facialExpressionGesturePresetsProp = serializedObject.FindProperty("facialExpressionGesturePresets");
             _defaultLeftGesturePresetNumberProp = serializedObject.FindProperty("defaultLeftGesturePresetNumber");
@@ -79,6 +83,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             var faceTrackingBlendshapesSetsProp = serializedObject.FindProperty("faceTrackingBlendshapesSets");
 
             // プロパティ変更の監視
+            root.TrackPropertyValue(_faceRendererProp, _ => UpdateFaceRendererValidation(_faceRendererProp));
             root.TrackPropertyValue(generateDefaultProp, _ => UpdateDefaultFaceVisibility(generateDefaultProp));
             root.TrackPropertyValue(facialExpressionGesturePresetsProp, _ => RefreshDefaultGesturePresetFieldsAndValidation(_defaultLeftGesturePresetNumberProp, _defaultRightGesturePresetNumberProp));
             root.TrackPropertyValue(_defaultLeftGesturePresetNumberProp, _ => RefreshDefaultGesturePresetFieldsAndValidation(_defaultLeftGesturePresetNumberProp, _defaultRightGesturePresetNumberProp));
@@ -91,6 +96,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             root.Q<ListView>("face-tracking-blendshapes-sets").itemsAdded += indices => InitializeAddedFaceTrackingBlendshapesSets(faceTrackingBlendshapesSetsProp, indices);
 
             // 初期表示状態の設定
+            UpdateFaceRendererValidation(_faceRendererProp);
             UpdateDefaultFaceVisibility(generateDefaultProp);
             RefreshDefaultGesturePresetFieldsAndValidation(_defaultLeftGesturePresetNumberProp, _defaultRightGesturePresetNumberProp);
             UpdateAFKFieldsVisibility(useAFKModeProp, afkExitWaitModeProp);
@@ -99,6 +105,28 @@ namespace MitarashiDango.FacialExpressionController.Editor
             UpdateFaceTrackingBlendshapesSetsVisibility(controlFaceTrackingWeightsProp);
 
             return root;
+        }
+
+        private void UpdateFaceRendererValidation(SerializedProperty faceRendererProp)
+        {
+            var faceRenderer = faceRendererProp.objectReferenceValue as SkinnedMeshRenderer;
+            _faceRendererWarning?.EnableInClassList("hidden", !IsInvalidFaceRenderer(faceRenderer));
+        }
+
+        private bool IsInvalidFaceRenderer(SkinnedMeshRenderer faceRenderer)
+        {
+            if (faceRenderer == null)
+            {
+                return false;
+            }
+
+            if (faceRenderer.sharedMesh == null)
+            {
+                return true;
+            }
+
+            var avatarRootObject = MiscUtil.GetAvatarRoot(((FacialExpressionController)target).transform);
+            return avatarRootObject != null && !faceRenderer.transform.IsChildOf(avatarRootObject.transform);
         }
 
         private void UpdateDefaultFaceVisibility(SerializedProperty generateDefaultProp)
@@ -114,9 +142,11 @@ namespace MitarashiDango.FacialExpressionController.Editor
             UpdateDefaultGesturePresetValidation(leftProp, rightProp);
         }
 
-        private void UpdateDefaultGesturePresetFieldsIfNeeded()
+        private void RefreshOnEditorUpdate()
         {
-            if (_defaultLeftGesturePresetField == null
+            if (target == null
+                || _faceRendererProp == null
+                || _defaultLeftGesturePresetField == null
                 || _defaultRightGesturePresetField == null
                 || _defaultLeftGesturePresetNumberProp == null
                 || _defaultRightGesturePresetNumberProp == null)
@@ -125,13 +155,14 @@ namespace MitarashiDango.FacialExpressionController.Editor
             }
 
             var currentTime = EditorApplication.timeSinceStartup;
-            if (currentTime < _nextDefaultGesturePresetRefreshTime)
+            if (currentTime < _nextEditorUpdateRefreshTime)
             {
                 return;
             }
 
-            _nextDefaultGesturePresetRefreshTime = currentTime + DefaultGesturePresetRefreshIntervalSeconds;
+            _nextEditorUpdateRefreshTime = currentTime + EditorUpdateRefreshIntervalSeconds;
             serializedObject.UpdateIfRequiredOrScript();
+            UpdateFaceRendererValidation(_faceRendererProp);
             var signature = CreateDefaultGesturePresetSignature(
                 _defaultLeftGesturePresetNumberProp.intValue,
                 _defaultRightGesturePresetNumberProp.intValue);

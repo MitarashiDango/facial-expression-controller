@@ -2430,6 +2430,147 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
             Assert.That(clip, Is.Null);
         }
 
+        [Test]
+        public void Resolve_FaceRendererSpecified_ReturnsSpecifiedRendererBeforeDescriptorSettings()
+        {
+            var avatarRoot = CreateVisemeAndEyelidAvatarRenderer().transform.root.gameObject;
+            var head = AddRenderer(avatarRoot, "Head", "Smile");
+            AddController(avatarRoot, "FacialExpressionController", head);
+
+            Assert.That(FaceRendererResolver.Resolve(avatarRoot), Is.SameAs(head));
+        }
+
+        [Test]
+        public void Resolve_FaceRendererNotSpecified_ReturnsVisemeMesh()
+        {
+            var face = CreateVisemeAndEyelidAvatarRenderer();
+            var avatarRoot = face.transform.root.gameObject;
+            AddController(avatarRoot, "FacialExpressionController", null);
+
+            Assert.That(FaceRendererResolver.Resolve(avatarRoot), Is.SameAs(face));
+        }
+
+        [Test]
+        public void Resolve_WithoutController_ReturnsVisemeMesh()
+        {
+            var face = CreateVisemeAndEyelidAvatarRenderer();
+
+            Assert.That(FaceRendererResolver.Resolve(face.transform.root.gameObject), Is.SameAs(face));
+        }
+
+        [Test]
+        public void Resolve_FirstControllerWithoutFaceRenderer_IgnoresFaceRendererOfLaterController()
+        {
+            var face = CreateVisemeAndEyelidAvatarRenderer();
+            var avatarRoot = face.transform.root.gameObject;
+            var head = AddRenderer(avatarRoot, "Head", "Smile");
+            AddController(avatarRoot, "FacialExpressionController 1", null);
+            AddController(avatarRoot, "FacialExpressionController 2", head);
+
+            Assert.That(FaceRendererResolver.Resolve(avatarRoot), Is.SameAs(face));
+        }
+
+        [Test]
+        public void Resolve_FaceRendererSpecifiedOnInactiveController_ReturnsSpecifiedRenderer()
+        {
+            var avatarRoot = CreateVisemeAndEyelidAvatarRenderer().transform.root.gameObject;
+            var head = AddRenderer(avatarRoot, "Head", "Smile");
+            AddController(avatarRoot, "FacialExpressionController", head).SetActive(false);
+
+            Assert.That(FaceRendererResolver.Resolve(avatarRoot), Is.SameAs(head));
+        }
+
+        [Test]
+        public void FromAvatar_FaceRendererWithoutMesh_WarnsAndReturnsNullWithoutUsingVisemeMesh()
+        {
+            var avatarRoot = CreateVisemeAndEyelidAvatarRenderer().transform.root.gameObject;
+            var meshless = new GameObject("Meshless");
+            meshless.transform.SetParent(avatarRoot.transform, false);
+            AddController(avatarRoot, "FacialExpressionController", meshless.AddComponent<SkinnedMeshRenderer>());
+            LogAssert.Expect(LogType.Warning, "[FacialExpressionController] Failed to auto-generate facial expression animation: 対象 Skinned Mesh Renderer にメッシュがありません。対象を選び直してください。");
+
+            var clip = new FacialExpressionAnimationGenerator().FromAvatar("Generated", avatarRoot, null);
+
+            Assert.That(clip, Is.Null);
+        }
+
+        [Test]
+        public void FromAvatar_FaceRendererOutsideAvatar_WarnsAndReturnsNullWithoutUsingVisemeMesh()
+        {
+            var avatarRoot = CreateVisemeAndEyelidAvatarRenderer().transform.root.gameObject;
+            var otherAvatarFace = CreateAvatarRenderer("Smile");
+            AddController(avatarRoot, "FacialExpressionController", otherAvatarFace);
+            LogAssert.Expect(LogType.Warning, "[FacialExpressionController] Failed to auto-generate facial expression animation: 対象 Skinned Mesh Renderer は選択中アバター配下のものを指定してください。");
+
+            var clip = new FacialExpressionAnimationGenerator().FromAvatar("Generated", avatarRoot, null);
+
+            Assert.That(clip, Is.Null);
+        }
+
+        [Test]
+        public void FacialExpressionEditorWindow_SetAvatar_OpensSpecifiedFaceRenderer()
+        {
+            var firstRenderer = CreateDescriptorAvatarRenderer("Smile");
+            var avatarRoot = firstRenderer.transform.root.gameObject;
+            var head = AddRenderer(avatarRoot, "Head", "Smile");
+            AddController(avatarRoot, "FacialExpressionController", head);
+            var window = CreateEditorWindow(() => true);
+
+            SetWindowAvatar(window, avatarRoot.GetComponent<VRCAvatarDescriptor>());
+
+            Assert.That(GetWindowModel(window).targetRenderer, Is.SameAs(head));
+            Assert.That(GetPrivateField<ObjectField>(window, "_rendererField").value, Is.SameAs(head));
+        }
+
+        [Test]
+        public void FacialExpressionEditorWindow_SetAvatar_FaceRendererOfOtherAvatar_ClearsTargetAndWarns()
+        {
+            var firstRenderer = CreateDescriptorAvatarRenderer("Smile");
+            var avatarRoot = firstRenderer.transform.root.gameObject;
+            var descriptor = avatarRoot.GetComponent<VRCAvatarDescriptor>();
+            var otherAvatarRenderer = CreateDescriptorAvatarRenderer("Smile");
+            AddController(avatarRoot, "FacialExpressionController", otherAvatarRenderer);
+            var window = CreateEditorWindow(() => true);
+            SetWindowAvatar(window, otherAvatarRenderer);
+
+            SetWindowAvatar(window, descriptor);
+
+            Assert.That(GetWindowModel(window), Is.Null);
+            Assert.That(GetPrivateField<ObjectField>(window, "_avatarField").value, Is.SameAs(descriptor));
+            Assert.That(GetPrivateField<ObjectField>(window, "_rendererField").value, Is.Null);
+            var messageBox = GetPrivateField<HelpBox>(window, "_messageBox");
+            Assert.That(messageBox.text, Is.EqualTo("対象 Skinned Mesh Renderer は選択中アバター配下のものを指定してください。"));
+            Assert.That(messageBox.messageType, Is.EqualTo(HelpBoxMessageType.Warning));
+            Assert.That(IsHidden(messageBox), Is.False);
+        }
+
+        private SkinnedMeshRenderer CreateVisemeAndEyelidAvatarRenderer()
+        {
+            var face = CreateAvatarRenderer("Smile", "vrc.v_aa");
+            var avatarRoot = face.transform.root.gameObject;
+            var eyes = AddRenderer(avatarRoot, "Eyes", "Blink");
+            AddRenderer(avatarRoot, "Body", "Smile");
+            var descriptor = avatarRoot.AddComponent<VRCAvatarDescriptor>();
+            descriptor.lipSync = VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShape;
+            descriptor.VisemeSkinnedMesh = face;
+            descriptor.VisemeBlendShapes = new[] { "vrc.v_aa" };
+            descriptor.enableEyeLook = true;
+            var eyeLookSettings = descriptor.customEyeLookSettings;
+            eyeLookSettings.eyelidType = VRCAvatarDescriptor.EyelidType.Blendshapes;
+            eyeLookSettings.eyelidsSkinnedMesh = eyes;
+            eyeLookSettings.eyelidsBlendshapes = new[] { 0 };
+            descriptor.customEyeLookSettings = eyeLookSettings;
+            return face;
+        }
+
+        private static GameObject AddController(GameObject avatarRoot, string objectName, SkinnedMeshRenderer faceRenderer)
+        {
+            var controllerObject = new GameObject(objectName);
+            controllerObject.transform.SetParent(avatarRoot.transform, false);
+            controllerObject.AddComponent<FacialExpressionController>().faceRenderer = faceRenderer;
+            return controllerObject;
+        }
+
 #if FEC_VRCSDK_3_10_6_OR_NEWER
         [Test]
         public void Resolve_VisemeBlendShapeFaceTracking_ReturnsFirstFaceTrackingMeshWithVisemeBlendShape()

@@ -7,7 +7,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
 {
     public class FacialExpressionAnimationGenerator
     {
-        [MenuItem("GameObject/Create Facial Expression Animation Clip", validate = true)]
+        [MenuItem("GameObject/Facial Expression Controller/Create Facial Expression Animation Clip", validate = true)]
         private static bool CreateFacialExpressionAnimationClip_Validate()
         {
             var go = Selection.activeGameObject;
@@ -25,7 +25,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
             return true;
         }
 
-        [MenuItem("GameObject/Create Facial Expression Animation Clip")]
+        [MenuItem("GameObject/Facial Expression Controller/Create Facial Expression Animation Clip")]
         private static void CreateFacialExpressionAnimationClip()
         {
             GameObject go = Selection.activeGameObject;

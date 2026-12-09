@@ -7,10 +7,10 @@ namespace MitarashiDango.FacialExpressionController.Editor
     public static class FaceRendererResolver
     {
         /// <summary>
-        /// アバタールートから表情編集に用いる SkinnedMeshRenderer を解決する。
+        /// アバターのルートオブジェクトから、表情編集およびアニメーション生成に用いる SkinnedMeshRenderer を解決する。
         /// </summary>
         /// <param name="avatarRootObject">アバターのルートオブジェクト</param>
-        /// <returns>表情用 Skinned Mesh Renderer。解決できなければ null。</returns>
+        /// <returns>表情用の SkinnedMeshRenderer。解決できない場合は null。</returns>
         public static SkinnedMeshRenderer Resolve(GameObject avatarRootObject)
         {
             if (avatarRootObject == null)
@@ -22,14 +22,28 @@ namespace MitarashiDango.FacialExpressionController.Editor
         }
 
         /// <summary>
-        /// 表情アニメーション生成に用いる SkinnedMeshRenderer を解決する。<br />
-        /// 優先度: (1) Viseme 用 Skinned Mesh Renderer → (2) フェイストラッキング用 Skinned Mesh Renderer のうち、Viseme 用のブレンドシェイプを持つ最初のもの → (3) まばたき用 Skinned Mesh Renderer → (4) 旧仕様互換の "Body" 直下 Skinned Mesh Renderer
+        /// 表情編集およびアニメーション生成に用いる SkinnedMeshRenderer を解決する。<br />
+        /// 優先順位:<br />
+        /// (1) アバター配下で最初に見つかった FacialExpressionController で指定された顔メッシュ<br />
+        /// (2) Viseme 用の SkinnedMeshRenderer<br />
+        /// (3) フェイストラッキング用の SkinnedMeshRenderer のうち、Viseme 用ブレンドシェイプを持つ最初のもの<br />
+        /// (4) まばたき用の SkinnedMeshRenderer<br />
+        /// (5) アバター直下の "Body" が持つ SkinnedMeshRenderer（旧仕様互換）<br />
+        /// 自動解決にフォールバックすると指定の誤りに気づけないため、Mesh が未設定の場合やアバター階層外にある場合でも、指定された顔メッシュをそのまま返す。
         /// </summary>
         /// <param name="ad">アバターの VRCAvatarDescriptor</param>
         /// <param name="avatarRootObject">アバターのルートオブジェクト</param>
-        /// <returns>表情用 Skinned Mesh Renderer。解決できなければ null。</returns>
+        /// <returns>表情用の SkinnedMeshRenderer。解決できない場合は null。</returns>
         public static SkinnedMeshRenderer Resolve(VRCAvatarDescriptor ad, GameObject avatarRootObject)
         {
+            var fec = avatarRootObject != null
+                ? avatarRootObject.GetComponentsInChildren<FacialExpressionController>(true).FirstOrDefault()
+                : null;
+            if (fec != null && fec.faceRenderer != null)
+            {
+                return fec.faceRenderer;
+            }
+
             if (ad != null
                 && ad.lipSync == VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShape
                 && ad.VisemeSkinnedMesh != null)
