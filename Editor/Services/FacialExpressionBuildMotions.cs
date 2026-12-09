@@ -553,7 +553,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
         {
             private readonly HashSet<string> _mmdBlendShapes;
             private readonly HashSet<string> _lipSyncBlendShapes;
-            private readonly string _lipSyncRendererPath;
+            private readonly HashSet<string> _lipSyncRendererPaths;
             private readonly HashSet<string> _eyeControlBlendShapes;
             private readonly string _eyeControlRendererPath;
 
@@ -564,7 +564,9 @@ namespace MitarashiDango.FacialExpressionController.Editor
                 _mmdBlendShapes = new HashSet<string>(BlendShapeCatalog.MmdBlendShapes, StringComparer.Ordinal);
                 _lipSyncBlendShapes = new HashSet<string>(BlendShapeCatalog.GetLipSyncBlendShapes(ad), StringComparer.Ordinal);
                 _eyeControlBlendShapes = new HashSet<string>(BlendShapeCatalog.GetEyeControlBlendShapes(ad), StringComparer.Ordinal);
-                _lipSyncRendererPath = ad != null ? GetRendererPath(ad.VisemeSkinnedMesh, avatarRootObject) : null;
+                _lipSyncRendererPaths = new HashSet<string>(
+                    BlendShapeCatalog.GetLipSyncRenderers(ad).Select(renderer => GetRendererPath(renderer, avatarRootObject)),
+                    StringComparer.Ordinal);
                 _eyeControlRendererPath = ad != null ? GetRendererPath(ad.customEyeLookSettings.eyelidsSkinnedMesh, avatarRootObject) : null;
             }
 
@@ -577,8 +579,7 @@ namespace MitarashiDango.FacialExpressionController.Editor
                     return true;
                 }
 
-                if (_lipSyncRendererPath != null
-                    && binding.path == _lipSyncRendererPath
+                if (_lipSyncRendererPaths.Contains(binding.path)
                     && _lipSyncBlendShapes.Contains(blendShapeName))
                 {
                     return true;

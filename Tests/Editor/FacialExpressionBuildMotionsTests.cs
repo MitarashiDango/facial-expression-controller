@@ -145,6 +145,71 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
             }
         }
 
+#if FEC_VRCSDK_3_10_6_OR_NEWER
+        [Test]
+        public void Create_VisemeBlendShapeFaceTracking_ResetClipSkipsVisemeShapesOnlyOnFaceTrackingMeshes()
+        {
+            var avatar = CreateAvatar();
+            var face = AddRenderer(avatar.Root, "Face", ("X", 30f), ("vrc.v_aa", 0f), ("vrc.v_oh", 0f));
+            var teeth = AddRenderer(avatar.Root, "Teeth", ("vrc.v_aa", 0f));
+            var hair = AddRenderer(avatar.Root, "Hair", ("vrc.v_aa", 0f));
+            var descriptor = avatar.Root.AddComponent<VRCAvatarDescriptor>();
+            descriptor.lipSync = VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShapeFaceTracking;
+            descriptor.VisemeSkinnedMesh = hair;
+            descriptor.faceTrackingMeshes = new List<SkinnedMeshRenderer> { face, teeth };
+            descriptor.faceTrackingBlendshapesSetList = new List<VRCAvatarDescriptor.FaceTrackingBlendshapesSet>
+            {
+                VisemeSet("vrc.v_aa"),
+                VisemeSet("vrc.v_oh"),
+            };
+            SetGroupExpressions(avatar.Fec, CreateClip("Expression",
+                ("Face", "X", Constant(100f)),
+                ("Face", "vrc.v_aa", Constant(100f)),
+                ("Face", "vrc.v_oh", Constant(100f)),
+                ("Teeth", "vrc.v_aa", Constant(100f)),
+                ("Hair", "vrc.v_aa", Constant(100f))));
+
+            var defaultMotion = Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).DefaultMotion);
+
+            Assert.That(GetBlendShapeValues((AnimationClip)defaultMotion), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Face:X", 30f },
+                { "Hair:vrc.v_aa", 0f },
+            }));
+        }
+
+        [Test]
+        public void Create_VisemeBlendShape_IgnoresFaceTrackingMeshesAndVisemeSets()
+        {
+            var avatar = CreateAvatar();
+            var body = AddRenderer(avatar.Root, "Body", ("vrc.v_aa", 0f), ("vrc.v_oh", 0f));
+            var teeth = AddRenderer(avatar.Root, "Teeth", ("vrc.v_aa", 0f));
+            var descriptor = avatar.Root.AddComponent<VRCAvatarDescriptor>();
+            descriptor.lipSync = VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShape;
+            descriptor.VisemeSkinnedMesh = body;
+            descriptor.VisemeBlendShapes = new[] { "vrc.v_aa" };
+            descriptor.faceTrackingMeshes = new List<SkinnedMeshRenderer> { body, teeth };
+            descriptor.faceTrackingBlendshapesSetList = new List<VRCAvatarDescriptor.FaceTrackingBlendshapesSet> { VisemeSet("vrc.v_oh") };
+            SetGroupExpressions(avatar.Fec, CreateClip("Expression",
+                ("Body", "vrc.v_aa", Constant(100f)),
+                ("Body", "vrc.v_oh", Constant(100f)),
+                ("Teeth", "vrc.v_aa", Constant(100f))));
+
+            var defaultMotion = Track(FacialExpressionBuildMotions.Create(avatar.Root, avatar.Fec).DefaultMotion);
+
+            Assert.That(GetBlendShapeValues((AnimationClip)defaultMotion), Is.EquivalentTo(new Dictionary<string, float>
+            {
+                { "Body:vrc.v_oh", 0f },
+                { "Teeth:vrc.v_aa", 0f },
+            }));
+        }
+
+        private static VRCAvatarDescriptor.FaceTrackingBlendshapesSet VisemeSet(params string[] visemeBlendShapeNames)
+        {
+            return new VRCAvatarDescriptor.FaceTrackingBlendshapesSet { visemeBlendshapeNames = visemeBlendShapeNames };
+        }
+#endif
+
         [Test]
         public void Create_WithoutDefaultSettingsAndResetTargets_ReturnsNullDefaultMotion()
         {

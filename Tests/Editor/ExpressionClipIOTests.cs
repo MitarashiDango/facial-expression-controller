@@ -2430,6 +2430,98 @@ namespace MitarashiDango.FacialExpressionController.Editor.Tests
             Assert.That(clip, Is.Null);
         }
 
+#if FEC_VRCSDK_3_10_6_OR_NEWER
+        [Test]
+        public void Resolve_VisemeBlendShapeFaceTracking_ReturnsFirstFaceTrackingMeshWithVisemeBlendShape()
+        {
+            var face = CreateAvatarRenderer("Smile", "vrc.v_aa");
+            var avatarRoot = face.transform.root.gameObject;
+            AddRenderer(avatarRoot, "Body", "Smile");
+            var meshless = new GameObject("Meshless");
+            meshless.transform.SetParent(avatarRoot.transform, false);
+            var meshlessRenderer = meshless.AddComponent<SkinnedMeshRenderer>();
+            var hair = AddRenderer(avatarRoot, "Hair", "Smile");
+            var teeth = AddRenderer(avatarRoot, "Teeth", "vrc.v_aa", "vrc.v_oh");
+            var descriptor = avatarRoot.AddComponent<VRCAvatarDescriptor>();
+            descriptor.lipSync = VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShapeFaceTracking;
+            descriptor.faceTrackingMeshes = new List<SkinnedMeshRenderer> { null, meshlessRenderer, hair, face, teeth };
+            descriptor.faceTrackingBlendshapesSetList = new List<VRCAvatarDescriptor.FaceTrackingBlendshapesSet> { VisemeSet("vrc.v_aa", "vrc.v_oh") };
+
+            Assert.That(FaceRendererResolver.Resolve(descriptor, avatarRoot), Is.SameAs(face));
+        }
+
+        [TestCase("", "Eyes")]
+        [TestCase("vrc.v_aa", "Face")]
+        public void Resolve_VisemeBlendShapeFaceTrackingWithEyelidMesh_UsesFaceTrackingMeshOnlyWhenVisemeIsAssigned(string visemeBlendShapeName, string expectedRendererName)
+        {
+            var face = CreateAvatarRenderer("Smile", "vrc.v_aa");
+            var avatarRoot = face.transform.root.gameObject;
+            var eyes = AddRenderer(avatarRoot, "Eyes", "Blink");
+            AddRenderer(avatarRoot, "Body", "Smile");
+            var descriptor = avatarRoot.AddComponent<VRCAvatarDescriptor>();
+            descriptor.lipSync = VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShapeFaceTracking;
+            descriptor.faceTrackingMeshes = new List<SkinnedMeshRenderer> { face };
+            descriptor.faceTrackingBlendshapesSetList = new List<VRCAvatarDescriptor.FaceTrackingBlendshapesSet>
+            {
+                new VRCAvatarDescriptor.FaceTrackingBlendshapesSet(),
+                VisemeSet(visemeBlendShapeName),
+            };
+            descriptor.enableEyeLook = true;
+            var eyeLookSettings = descriptor.customEyeLookSettings;
+            eyeLookSettings.eyelidType = VRCAvatarDescriptor.EyelidType.Blendshapes;
+            eyeLookSettings.eyelidsSkinnedMesh = eyes;
+            descriptor.customEyeLookSettings = eyeLookSettings;
+
+            Assert.That(FaceRendererResolver.Resolve(descriptor, avatarRoot), Has.Property("name").EqualTo(expectedRendererName));
+        }
+
+        [Test]
+        public void CreateModel_VisemeBlendShapeFaceTracking_MarksVisemeBlendShapesOfEverySetAsLipSync()
+        {
+            var face = CreateFaceTrackingAvatarRenderer();
+
+            var model = ExpressionClipIO.CreateModel(face.transform.root.gameObject, face);
+            _temporaryObjects.Add(model);
+
+            Assert.That(GetEntry(model, "vrc.v_aa").systemExclusion, Is.EqualTo(BlendShapeSystemExclusionReason.LipSync));
+            Assert.That(GetEntry(model, "vrc.v_oh").systemExclusion, Is.EqualTo(BlendShapeSystemExclusionReason.LipSync));
+            Assert.That(GetEntry(model, "Smile").systemExclusion, Is.EqualTo(BlendShapeSystemExclusionReason.None));
+            Assert.That(GetEntry(model, "Blink").systemExclusion, Is.EqualTo(BlendShapeSystemExclusionReason.None));
+        }
+
+        [Test]
+        public void FromAvatar_VisemeBlendShapeFaceTracking_ExcludesVisemeBlendShapesOfEverySet()
+        {
+            var face = CreateFaceTrackingAvatarRenderer();
+
+            var clip = new FacialExpressionAnimationGenerator().FromAvatar("Generated", face.transform.root.gameObject, null);
+            _temporaryObjects.Add(clip);
+
+            Assert.That(clip, Is.Not.Null);
+            Assert.That(GetBlendShapeCurveNames(clip, "Face"), Is.EquivalentTo(new[] { "Smile", "Blink" }));
+        }
+
+        private SkinnedMeshRenderer CreateFaceTrackingAvatarRenderer()
+        {
+            var face = CreateAvatarRenderer("Smile", "vrc.v_aa", "vrc.v_oh", "Blink");
+            var descriptor = face.transform.root.gameObject.AddComponent<VRCAvatarDescriptor>();
+            descriptor.lipSync = VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShapeFaceTracking;
+            descriptor.faceTrackingMeshes = new List<SkinnedMeshRenderer> { face };
+            descriptor.faceTrackingBlendshapesSetList = new List<VRCAvatarDescriptor.FaceTrackingBlendshapesSet>
+            {
+                VisemeSet("vrc.v_aa", ""),
+                new VRCAvatarDescriptor.FaceTrackingBlendshapesSet(),
+                VisemeSet("", "vrc.v_oh"),
+            };
+            return face;
+        }
+
+        private static VRCAvatarDescriptor.FaceTrackingBlendshapesSet VisemeSet(params string[] visemeBlendShapeNames)
+        {
+            return new VRCAvatarDescriptor.FaceTrackingBlendshapesSet { visemeBlendshapeNames = visemeBlendShapeNames };
+        }
+#endif
+
         private static string GenerateAssetPath(string fileName)
         {
             return AssetDatabase.GenerateUniqueAssetPath($"Assets/{fileName}");

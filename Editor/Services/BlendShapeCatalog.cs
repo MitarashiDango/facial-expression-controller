@@ -90,7 +90,49 @@ namespace MitarashiDango.FacialExpressionController.Editor
                     .ToList();
             }
 
+#if FEC_VRCSDK_3_10_6_OR_NEWER
+            if (ad != null
+                && ad.lipSync == VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShapeFaceTracking
+                && ad.faceTrackingBlendshapesSetList != null)
+            {
+                return ad.faceTrackingBlendshapesSetList
+                    .Where(set => set?.visemeBlendshapeNames != null)
+                    .SelectMany(set => set.visemeBlendshapeNames)
+                    .Where(bs => !string.IsNullOrEmpty(bs))
+                    .ToList();
+            }
+#endif
+
             return new List<string>();
+        }
+
+        /// <summary>
+        /// リップシンクの対象になる Skinned Mesh Renderer を取得する。メッシュが設定されていないものは含めない。
+        /// </summary>
+        public static List<SkinnedMeshRenderer> GetLipSyncRenderers(VRCAvatarDescriptor ad)
+        {
+            return EnumerateLipSyncRendererCandidates(ad)
+                .Where(smr => smr != null && smr.sharedMesh != null)
+                .ToList();
+        }
+
+        private static IEnumerable<SkinnedMeshRenderer> EnumerateLipSyncRendererCandidates(VRCAvatarDescriptor ad)
+        {
+            if (ad != null && ad.lipSync == VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShape)
+            {
+                return new[] { ad.VisemeSkinnedMesh };
+            }
+
+#if FEC_VRCSDK_3_10_6_OR_NEWER
+            if (ad != null
+                && ad.lipSync == VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShapeFaceTracking
+                && ad.faceTrackingMeshes != null)
+            {
+                return ad.faceTrackingMeshes;
+            }
+#endif
+
+            return Enumerable.Empty<SkinnedMeshRenderer>();
         }
 
         /// <summary>
